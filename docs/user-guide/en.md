@@ -62,4 +62,6 @@ Use **Settings → Media storage** to limit the size and lifetime of cached medi
 
 Open **Settings → Connection diagnostics** to check a direct module without signing in. After a problem, open **EGK technical log**. If you have restarted Elten, also check **Previous log**.
 
-Report the EGK and Elten versions, operating system and architecture, service, connection method, steps, expected result and actual result. Include the approximate time and only relevant log entries. Remove personal data and private links. Never post passwords, codes, backup PINs, session files or tokens. Report suspected security issues privately.
+Report the EGK and Elten versions, operating system and architecture, service, connection method, steps, expected result and actual result. Include the approximate time and only relevant log entries. Remove personal data and private links. Never post passwords, codes, backup PINs, session files or tokens.
+
+Use the dedicated EGK beta testing groups in Elten or [GitHub Issues](https://github.com/Ar-Anaviel/elten-global-communicator/issues/new/choose). The maintainer does not accept reports by private message. Replies to announcements receive much lower priority. The [reporting guide](../reporting.md) explains the three forms and how to confirm a fix. For security concerns, use the [confidential GitHub form](../../SECURITY.md).

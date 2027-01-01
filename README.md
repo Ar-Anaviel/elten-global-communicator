@@ -36,4 +36,4 @@ Beeper Desktop is an optional alternative for each service. Through Beeper, EGK 
 
 ## Licence
 
-EGK uses the [GNU General Public License, version 3 only](COPYING). The Messenger helper uses the GNU AGPL version 3. See [licensing and third-party notices](LICENSE.md) for the scope of each licence.
+EGK uses the [GNU General Public License, version 3 only](LICENSE). The Messenger helper uses the GNU AGPL version 3. See [licensing and third-party notices](LICENSE.md) for the scope of each licence.
