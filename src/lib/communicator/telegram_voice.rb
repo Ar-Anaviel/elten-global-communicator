@@ -191,10 +191,9 @@ module Communicator
       return unless note.is_a?(Hash) && note["voice"].is_a?(Hash)
       id, size = note["voice"].values_at("id", "size")
       return unless id.is_a?(Integer) && id.between?(1, 2_147_483_647)
-      return unless size.is_a?(Integer) && size.between?(47, Document::MAX_BYTES)
+      return unless size.is_a?(Integer) && size.between?(47, (1 << 53) - 1)
       return if item.dig("content", "has_spoiler") || item.dig("content", "is_secret")
-      seconds = note["duration"]
-      seconds if seconds.is_a?(Integer) && seconds >= 0
+      MediaInfo.voice_duration(note["duration"])
     end
 
     def cached_media?(file)
@@ -218,6 +217,11 @@ module Communicator
     end
 
     def decode_voice(data, size)
+      if data.is_a?(AttachmentTransfer)
+        prefix = data.finish(size).read { |input| input.read(512) }
+        raise Failure.new(:format) unless prefix && DownloadedFile.ogg_opus?(prefix)
+        return data
+      end
       bytes = DownloadedFile.decode_sized_bytes(data, size)
       raise Failure.new(:format) unless DownloadedFile.ogg_opus?(bytes)
       bytes

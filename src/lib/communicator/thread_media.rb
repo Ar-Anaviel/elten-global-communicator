@@ -193,7 +193,7 @@ module Communicator
             VoiceRecorder.new(@voice_button.draft_path, output: @hub.voice_output, control: @voice_button)
           end
         end
-        (@recording || recorder).show(start: trigger == :shortcut)
+        (@recording || recorder).show(start: trigger == :shortcut, &recording_status(destination))
       end
       unless valid?
         @recording, recorder = recorder, nil if recorded && recorder
@@ -212,6 +212,21 @@ module Communicator
     ensure
       @opening_recorder = false
       recorder&.close unless recorder.equal?(@recording)
+    end
+
+    def recording_status(destination)
+      return unless @hub.wa_typing && @view.whatsapp?(destination)
+      last_sent = nil
+      proc do |active|
+        next if active ? last_sent && now - last_sent < 4 : !last_sent
+        next if @closed || @hub.active != destination.key || !same_session?
+        if @hub.typing(destination, recording: true, cancel: !active)
+          @last_typing = nil
+          last_sent = active ? now : nil
+        end
+      rescue StandardError => e
+        @hub.diagnostics.detail(:typing_state, @hub.diagnostics.trace_error(e), network: :whatsapp, error: e, handled: true)
+      end
     end
 
     def retain_recording
@@ -283,6 +298,7 @@ module Communicator
       set_reply_target(nil) if @reply_to
       show_sent(sent_id)
     ensure
+      note&.close
       @sending_recording = false
     end
 

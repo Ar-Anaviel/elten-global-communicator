@@ -2,6 +2,7 @@ require "tmpdir"
 
 class WhisperTest < Minitest::Test
   include Communicator
+  PCM = Struct.new(:frames) { def each_pcm(&block) = frames.each(&block) }
 
   def test_settings_validate_even_after_manual_edit
     defaults = Whisper.settings(nil)
@@ -43,7 +44,6 @@ class WhisperTest < Minitest::Test
   end
 
   def test_private_wave_cleanup_silence_format_and_cancellation
-    data = Struct.new(:frames) { def each_pcm(&block) = frames.each(&block) }
     Dir.mktmpdir do |root|
       cache = File.join(root, "cache")
       assets = File.join(root, "assets")
@@ -53,10 +53,14 @@ class WhisperTest < Minitest::Test
       [[:silent, ["\0".b * 128]], [:ok, ["\x01\x00".b, "\xF0\xFF".b]], [:cancel, ["\0\0".b]]].each do |mode, frames|
         run = BridgeRuntime.new(cache, assets)
         wave = run.recording_path
-        encode = proc { worker.send(:encode_wave, data.new(frames), wave, token) }
+        encode = proc do
+          worker.send(:each_segment, PCM.new(frames), token) { |samples| worker.send(:write_wave, samples, wave) }
+        end
         case mode
         when :silent
-          assert_equal :whisper_empty, assert_raises(Failure, &encode).reason
+          encode.call
+          refute File.exist?(wave)
+          assert_equal :whisper_empty, assert_raises(Failure) { worker.send(:transcribe_stream, PCM.new(frames), token) }.reason
         when :ok
           encode.call
           assert_equal ["RIFF", 40, "WAVEfmt ", 16, 1, 1, 16000, 32000, 2, 16, "data", 4, frames.join],
@@ -74,6 +78,64 @@ class WhisperTest < Minitest::Test
         assert_empty Dir.children(cache)
       end
     end
+  end
+
+  def test_long_stream_is_split_without_losing_samples_or_publishing_empty_sections
+    worker = Whisper.new(nil, Whisper.settings(nil))
+    token = EltenAPI::Tasks::CancellationToken.new
+    sizes = []
+    received = Digest::SHA256.new
+    expected = Digest::SHA256.new
+    worker.define_singleton_method(:transcribe_segment) do |samples, _|
+      received << samples
+      sizes << samples.bytesize
+      raise Communicator::Failure.new(:whisper_empty) if sizes.length == 2
+      "Segment #{sizes.length}"
+    end
+    frames = Enumerator.new do |stream|
+      3_540.times do |i|
+        frame = [2_000 + i].pack("s<") * 4096
+        expected << frame
+        stream << frame
+      end
+    end
+    result = worker.send(:transcribe_stream, PCM.new(frames), token)
+    assert_equal expected.hexdigest, received.hexdigest
+    assert_operator sizes.sum, :>, 900 * Whisper::RATE * 2
+    assert_equal 4, sizes.size
+    assert_equal Whisper::SEGMENT_BYTES, sizes.max
+    assert_equal "Segment 1\nSegment 3\nSegment 4", result
+  end
+
+  def test_pause_between_batches_and_cancellation_during_the_next_batch
+    worker = Whisper.new(nil, Whisper.settings(nil))
+    token = EltenAPI::Tasks::CancellationToken.new
+    buffers, texts, lengths = [], [], []
+    worker.define_singleton_method(:transcribe_segment) do |samples, _|
+      buffers << samples
+      lengths << samples.bytesize
+      texts << +"partial result"
+      token.cancel if texts.length == 2
+      texts.last
+    end
+    second = [12_000].pack("s<") * Whisper::RATE
+    frames = [second] * 269 + ["\0".b * second.bytesize, second]
+    assert_raises(EltenAPI::Tasks::Cancelled) { worker.send(:transcribe_stream, PCM.new(frames), token) }
+    assert_equal [270 * second.bytesize, second.bytesize], lengths
+    assert buffers.all?(&:empty?)
+    assert texts.all?(&:empty?)
+    assert_equal :audio, assert_raises(Failure) { worker.send(:each_segment, PCM.new(["x"]), EltenAPI::Tasks::CancellationToken.new) }.reason
+  end
+
+  def test_task_has_no_fixed_deadline_for_the_entire_recording
+    worker = Whisper.new(nil, Whisper.settings(nil))
+    worker.define_singleton_method(:transcribe_local) { |_, token| token.raise_if_cancelled!; +"text" }
+    previous = Thread.current[:egk_test_ui]
+    tasks = Thread.current[:egk_test_ui] = []
+    assert_equal "text", worker.transcribe("fake")
+    assert_nil tasks.fetch(0)[:timeout]
+  ensure
+    Thread.current[:egk_test_ui] = previous
   end
 
   def with_speech_files(runtime = BridgeRuntime)
@@ -178,7 +240,38 @@ class WhisperTest < Minitest::Test
 end
 
 class PlaybackTest
+  def test_transcribe_long_audio_attachment_uses_and_releases_a_checked_local_file
+    size = DownloadedFile::PREVIEW_BYTES + 1
+    @pipe.messages.first.merge!("voice" => false, "downloadable" => true,
+      "media" => { "kind" => "audio", "name" => "recording.ogg", "bytes" => size, "seconds" => 3_600 })
+    transfer = AttachmentTransfer.new
+    transfer.write { |out| out.write(@sample); out.truncate(size) }
+    file = transfer.downloaded("recording.ogg", size)
+    paths = []
+    engine = Object.new
+    engine.define_singleton_method(:prepare) { |_| true }
+    engine.define_singleton_method(:transcribe) do |recording|
+      paths << recording.playback_path
+      raise "closed early" unless File.size(paths.last) == size
+      +"Long audio"
+    end
+    @hub.define_singleton_method(:download) { |*, **| file }
+    @hub.define_singleton_method(:transcriber) { engine }
+    @screen.define_singleton_method(:confirm) { |_| true }
+    with_thread do |form, list|
+      list.options_menu.shortcuts.fetch("T").call
+      assert_equal "Long audio", form.fields.first.text
+      assert_nil player
+      assert_equal 1, paths.size
+      refute File.exist?(paths.first)
+      form.cancel_button.press
+    end
+  ensure
+    transfer&.close
+  end
+
   def test_local_transcript_is_scoped_to_thread_and_does_not_play_or_change_message
+    @pipe.messages.first["duration"] = 1_800
     engine = Object.new
     engine.define_singleton_method(:prepare) { |_| true }
     engine.define_singleton_method(:transcribe) { |_| +"Treść próby" }
@@ -186,6 +279,7 @@ class PlaybackTest
     @screen.define_singleton_method(:confirm) { |_| true }
     with_thread do |form, list|
       message = @screen.send(:selected_message)
+      assert_equal 1_800, message.voice_seconds
       original = message.text
       2.times do
         list.options_menu.shortcuts.fetch("T").call

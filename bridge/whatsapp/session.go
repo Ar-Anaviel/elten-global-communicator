@@ -58,6 +58,8 @@ type session struct {
 	deleteSecret [32]byte
 	book         archive
 	probed       *phoneTarget
+	groupChoice  *groupSelection
+	online       onlineState
 	mediaReplies chan *events.Message
 	mediaRetry   *pendingMediaRetry
 }
@@ -269,6 +271,8 @@ func (s *session) endSession(event any) {
 	if !terminalPhase(s.phase) || loggedOut {
 		s.phase = reason
 	}
+	s.online.clear()
+	s.groupChoice = nil
 	s.mu.Unlock()
 	// Interrupt in-flight requests and any reconnect already queued on a
 	// preceding network loss. Let whatsmeow finish its own logout cleanup.
@@ -316,7 +320,12 @@ func (s *session) event(raw any) {
 		return
 	}
 	switch event := raw.(type) {
+	case *events.UnknownCallEvent:
+		s.observeVoiceRoom(event.Node, time.Now())
 	case *events.CallOffer, *events.CallOfferNotice, *events.CallAccept, *events.CallReject, *events.CallTerminate:
+		if end, ok := raw.(*events.CallTerminate); ok {
+			s.endVoiceRoom(end.BasicCallMeta)
+		}
 		s.callEvent(event, time.Now())
 	case *events.QR:
 		s.signal()
@@ -354,7 +363,14 @@ func (s *session) event(raw any) {
 	case *events.Disconnected:
 		s.mu.Lock()
 		s.probed = nil
+		s.groupChoice = nil
+		s.online.clear()
 		s.book.typing = typingState{}
+		for _, t := range s.book.chats {
+			if t.joinRoom != nil {
+				t.joinRoom.revoke(false)
+			}
+		}
 		if s.phase == "ready" || s.phase == "waiting" {
 			s.phase = "offline"
 		}
@@ -368,6 +384,8 @@ func (s *session) event(raw any) {
 		s.receiveMediaRetry(event)
 	case *events.ChatPresence:
 		s.chatPresence(event, time.Now())
+	case *events.Presence:
+		s.observePresence(event, time.Now())
 	case *events.AppState:
 		if j := recoveryLock(event); !j.IsEmpty() {
 			s.mu.Lock()
@@ -427,6 +445,7 @@ func (s *session) close() bool {
 
 func (s *session) finish(logout bool) string {
 	s.stopping.Store(true)
+	s.closePresence()
 	s.calls.delivery.Release()
 	defer s.calls.delivery.Wait()
 	s.resetCalls()

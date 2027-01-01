@@ -128,6 +128,55 @@ func TestHistoryCacheEmptyDeletedAndExcluded(t *testing.T) {
 	}
 }
 
+func TestSavedHistoryRestoresSeveralPagesWithoutChangingPageSize(t *testing.T) {
+	a := newArchive()
+	peer := types.NewJID("111", types.DefaultUserServer)
+	c := a.ensure(peer, 1)
+	for i := 1; i <= cachedMessages+9; i++ {
+		c.insert(&item{message: message{ID: fmt.Sprint(i), Text: "message", Time: int64(i)}, author: peer}, false)
+	}
+	b, _ := historyCycle(t, &a)
+	stored := b.lookup(peer)
+	if len(stored.messages) != cachedMessages || stored.messages[0].ID != "10" {
+		t.Fatal("wrong saved history boundary")
+	}
+	var cursor *string
+	for page := 0; page < cachedMessages/pageSize; page++ {
+		result := stored.history(cursor)
+		rows := result["items"].([]message)
+		if len(rows) != pageSize || rows[0].ID != fmt.Sprint(10+cachedMessages-(page+1)*pageSize) {
+			t.Fatal("page", page)
+		}
+		cursor = &rows[0].ID
+	}
+}
+
+func BenchmarkReopenHistory(b *testing.B) {
+	for _, count := range []int{pageSize, cachedMessages} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			a := newArchive()
+			for i := 1; i <= 40; i++ {
+				peer := types.NewJID(fmt.Sprint(i), types.DefaultUserServer)
+				c := a.ensure(peer, 1)
+				for n := 1; n <= count; n++ {
+					c.insert(&item{message: message{ID: fmt.Sprint(n), Time: int64(n), Text: "Sample message"}, author: peer}, false)
+				}
+			}
+			data, err := a.historyBytes()
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(data)))
+			for b.Loop() {
+				if _, err := parseHistory(data); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestHistoryCacheBounded(t *testing.T) {
 	a := newArchive()
 	group := a.ensure(parseAddress("1000-1@g.us"), 1)

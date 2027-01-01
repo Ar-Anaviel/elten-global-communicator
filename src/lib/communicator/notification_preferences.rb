@@ -58,7 +58,8 @@ module Communicator
       media_kind(row["preview_kind"]) if kind == "media" || MediaInfo::TYPES.include?(row["preview_kind"])
     end
 
-    def self.label(kind)
+    def self.label(kind, network: nil)
+      return Language.text("Someone is typing or recording a voice message in the open conversation") if network == "whatsapp" && kind == "typing"
       {
         "private" => Language.text("Private messages"),
         "group" => Language.text("Group messages"),

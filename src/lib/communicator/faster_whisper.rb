@@ -4,7 +4,8 @@ require "json"
 module Communicator
   module FasterWhisper
     OUTPUT_LIMIT = 1024 * 1024
-    PYTHON = <<~'PY'.freeze
+    SEGMENT_FRAMES = 300 * 16_000
+    PYTHON = <<~'PY'.sub('SEGMENT_FRAMES', SEGMENT_FRAMES.to_s).freeze
       import json, os, sys, wave
 
       def offline(event, args):
@@ -33,7 +34,7 @@ module Communicator
               if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getcomptype()) != (1, 2, 16000, 'NONE'):
                   raise ValueError
               count = wav.getnframes()
-              if not 0 < count <= 15 * 60 * 16000 or count * 2 > os.path.getsize(path):
+              if not 0 < count <= SEGMENT_FRAMES or count * 2 + 44 != os.path.getsize(path):
                   raise ValueError
               data = wav.readframes(count)
               if len(data) != count * 2:

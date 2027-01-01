@@ -85,10 +85,10 @@ func TestEGKRowsAndWatermarks(t *testing.T) {
 	if err = c.Edit(t.Context(), "20", "two", "hello"); !errors.Is(err, ErrAccount) {
 		t.Fatal("foreign sender")
 	}
-	if _, err = c.MarkRead(t.Context(), "20", "one"); !errors.Is(err, ErrAccount) {
+	if _, _, err = c.ReadWithReason(t.Context(), c.Owner(), "20", "one", true); !errors.Is(err, ErrAccount) {
 		t.Fatal("stale mark read")
 	}
-	if n, err := c.Visit(t.Context(), "20", "one"); err != nil || n != 1 {
+	if n, _, err := c.ReadWithReason(t.Context(), c.Owner(), "20", "one", false); err != nil || n != 1 {
 		t.Fatal("an own message with no earlier unread should be a no-op")
 	}
 }

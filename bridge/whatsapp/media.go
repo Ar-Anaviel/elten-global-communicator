@@ -5,6 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"egc.local/sessionvault/transfer"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -23,7 +24,7 @@ func mediaDetails(kind string, size uint64, seconds uint32) *mediaInfo {
 	if size < 1<<53 {
 		m.Bytes = size
 	}
-	if seconds < 1<<31 {
+	if seconds <= transfer.MaxMediaSeconds {
 		m.Seconds = seconds
 	}
 	return m

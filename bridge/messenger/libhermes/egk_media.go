@@ -322,6 +322,18 @@ func (c *Core) download(ctx context.Context, id, mid string, index int, token st
 	return data, typ, nil
 }
 
+// Voice notes round up, music rounds down. Bound the raw duration before
+// converting either Opus samples or LightSpeed milliseconds to seconds.
+func audioSeconds(units, rate uint64, ptt bool) uint32 {
+	if units == 0 || units > transfer.MaxMediaSeconds*rate {
+		return 0
+	}
+	if ptt {
+		return uint32((units-1)/rate) + 1
+	}
+	return max(1, uint32(units/rate))
+}
+
 func recordingSeconds(src io.Reader, ptt bool) uint32 {
 	reader := bufio.NewReader(src)
 	data, err := reader.Peek(47)
@@ -349,14 +361,10 @@ func recordingSeconds(src io.Reader, ptt bool) uint32 {
 			return 0
 		}
 		if last {
-			if _, err := reader.Peek(1); err != io.EOF || page < 2 || end <= skip || end-skip > 3600*48000 {
+			if _, err := reader.Peek(1); err != io.EOF || page < 2 || end <= skip {
 				return 0
 			}
-			samples := end - skip
-			if ptt {
-				return uint32((samples + 47999) / 48000)
-			}
-			return max(1, uint32(samples/48000))
+			return audioSeconds(end-skip, 48000, ptt)
 		}
 	}
 }
@@ -419,7 +427,7 @@ func prepareUpload(ctx context.Context, name, typ string, data []byte, recording
 	return f, nil
 }
 
-func prepareRecording(ctx context.Context, kind string, data []byte) (*mediaFile, error) {
+func prepareRecording(ctx context.Context, kind string, data []byte, file *os.File) (*mediaFile, error) {
 	switch kind {
 	case "":
 		kind = "voice"
@@ -428,7 +436,7 @@ func prepareRecording(ctx context.Context, kind string, data []byte) (*mediaFile
 		return nil, ErrMediaInput
 	}
 	// The upload name is fixed, never the original path or filename.
-	f, err := prepareUpload(ctx, kind+".ogg", "audio/ogg", data, kind, nil)
+	f, err := prepareUpload(ctx, kind+".ogg", "audio/ogg", data, kind, file)
 	if errors.Is(err, ErrMedia) || errors.Is(err, ErrMediaLimit) {
 		return nil, ErrMediaInput
 	}
@@ -447,10 +455,10 @@ func (c *Core) Upload(ctx context.Context, id, name, kind, caption string, data 
 	start := time.Now()
 	var f *mediaFile
 	if recording {
-		if name != "" || file != nil || caption != "" {
+		if name != "" || caption != "" {
 			return "", ErrMediaInput
 		}
-		f, err = prepareRecording(ctx, kind, data)
+		f, err = prepareRecording(ctx, kind, data, file)
 	} else {
 		f, err = prepareSelection(ctx, name, kind, data, file, t.Type.IsWhatsApp())
 	}

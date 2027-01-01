@@ -4,12 +4,12 @@ module Communicator
   # Only application-defined vocabulary is eligible for the technical log.
   # In particular, never serialise a request, widget key, label or exception message.
   module DiagnosticTrace
-    EVENTS = %i[home inbox filtered_inbox calls settings redraw about history diagnostics connect_telegram telegram_voice
+    EVENTS = %i[home inbox filtered_inbox calls scheduled settings redraw about history diagnostics connect_telegram telegram_voice
       connect_messenger cancel_ms_resume restore_messenger_history leave_messenger forget_messenger leave_telegram
       pair_whatsapp cancel_wa_resume download_beeper extend_beeper forget_whatsapp leave_whatsapp leave_beeper report
       environment probe bridge_test td_test messenger_test clear connect disconnect new_chat
       search clear_search filter organise shortcuts wa_history_help refresh retry_now hidden_chats more read_all open reply read
-      unread remote_mute chat_details discard_draft lists favourite network_pin pin remove audio_call call_handoff
+      unread remote_mute chat_details group_members discard_draft lists favourite network_pin pin remove audio_call call_handoff
       restore switch_network close unpin video audio voice attachment_save attachment_group attachment_preview video_open
       voice_record voice_send message_select message_reply message_edit message_send message_info message_react
       message_forward message_delete message_history message_read message_search message_filter document_send
@@ -37,13 +37,13 @@ module Communicator
       auth_submit auth_browser audio_buffer audio_exchange composer_edit call_history bridge_worker
       beeper_exchange call_ringback call_ringtone call_window media_recognise
       callback_failure hub_tick log_level log_export td_call_poll td_fallback td_library
-      auth_callback hidden_storage voice_prefetch file_io].freeze
+      auth_callback hidden_storage voice_prefetch file_io schedule_check schedule_result].freeze
     EXTRA_RESULTS = %i[cancelled declined focus_lost message_changed pending paused resumed completed stopped stalled
       open_failed save_failed invalid_name no_media takeover stale inactive hidden missing review no_boundary
       no_history no_unread no_selection unconfirmed sync_failed skipped confirmed queued superseded
       background not_ready no_source no_target session_changed already_pending unsupported_operation
       partial_contacts hidden_chat wa_unsaved whisper_backend whisper_empty hidden_storage call_denied
-      whisper_long ms_group_unavailable desktop whisper_model whisper_missing whisper_download].freeze
+      ms_group_unavailable desktop whisper_model whisper_missing whisper_download].freeze
     NORMAL = %i[cancelled declined pending paused resumed completed stopped no_media takeover hidden review no_unread
       no_selection confirmed skipped queued superseded background already_pending].freeze
     WARNINGS = %i[focus_lost message_changed stale inactive missing no_boundary no_history unconfirmed sync_failed
@@ -75,8 +75,11 @@ module Communicator
       selection_path: %i[preserved latest album nearest lost], row_before: ROW_TYPES, row_after: ROW_TYPES,
       action: EVENTS,
       delete_scope: %i[me everyone],
+      read_reason: %i[same_second account_changed thread_unavailable message_missing wrong_thread system_message
+        invalid_sender invalid_time last_changed newer_activity album_changed receipt_peer thread_changed
+        read_storage read_transport read_cancelled],
       job: %i[request telegram_library source_download encode_voice save_file transcription media_permissions
-        typing poll message_read voice_fetch call_history call_poll media_size media_clear media_expire],
+        typing poll message_read voice_fetch call_history call_poll media_size media_clear media_expire schedule presence],
       worker_result: %i[not_started running completed interrupted error],
       td_step: %i[connection_waiting connection_proxy connection_connecting connection_updating connection_ready
         notification_setup cancel_upload preview active_key active_preview sim profile user group_call
@@ -94,7 +97,7 @@ module Communicator
       auth_source: %i[paste entry form auto],
       edit_op: %i[batch insert delete replace copy paste cut undo redo emoji reset],
       edit_issue: %i[empty_input no_effect no_selection history_empty limit exception],
-      substep: %i[before_check metadata source_size file_read open_audio duration trim downmix volume
+      substep: %i[before_check metadata source_size file_read open_audio duration downmix volume
         encoder_init encode validate after_check],
       notice_kind: %i[private group voice media file sticker reaction group_reaction ring missed mention reply typing
         poll pin contact invite video_chat location group_event topic checklist linked_reply status],
@@ -108,7 +111,7 @@ module Communicator
         already_running timeout cancelled exception service_failure service no_message no_content
         operation_busy read_pending worker_busy manual_override replaced_request already_read own_message
         discard disconnect last_module drafts recording conference live_call missing_file unreadable link
-        integrity format duration muted theme_disabled disabled
+        integrity format duration muted theme_disabled disabled unverified_mention no_presence expired_presence pairing
         focus move jump list_blur editor inactive_window minimized recovered_selection older_row call_row empty_history
         selection_lost no_selection thread_closed thread_invalidated hidden_chat operation_return history_reload
         content_changed unread_again selection_changed history_arrived gap reminder no_target attachments message_detail
@@ -121,7 +124,7 @@ module Communicator
         caption grouped document clipboard_mismatch media_clear],
       section: %i[general module connection audio transcription media_storage diagnostics developer],
       setting: %i[widget hide_empty_widget newest_first thread_updates previews interface_language show_changes unread_sound
-        voice_autoplay whatsapp_voice_prefetch wa_auto ms_auto wa_typing
+        voice_autoplay whatsapp_voice_prefetch wa_auto ms_auto wa_typing wa_muted_mentions
         voice_output call_preferences custom_without_theme enabled routes notify types foreground group_calls
         unread transcription sounds engine model language enter_transcript inline_transcript microphone_mode call_volume
         media_storage media_limit media_days],
@@ -147,9 +150,9 @@ module Communicator
         response_limit invalid_utf8 invalid_json invalid_frame unexpected_reply invalid_confirmation
         confirmation_phase invalid_sequence],
       ipc_stage: %i[encode enqueue queued launch idle write read decode confirm reply drain voice exit closed shutdown join terminate release],
-      ipc_action: %i[hello start close restore remember forget login logout status reconnect snapshot history older
+        ipc_action: %i[hello start close restore remember forget login logout status reconnect snapshot history older group_members group_change
         recover_unread chats contacts message_info send edit react delete delete_scopes delete_message forward document album download voice send_voice send_poll
-        pin mute read read_empty read_message unread typing call voice_call live media td_query td_file check_workspace other]
+        pin mute read read_empty read_message played unread typing recording presence schedule_target call voice_call live media td_query td_file check_workspace other]
     }.freeze
 
     def self.fields(values)

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	mc "github.com/purpshell/meowcaller"
+	"github.com/purpshell/meowcaller/signaling"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -55,11 +56,18 @@ func (e *meowEngine) dialGroup(ctx context.Context, group types.JID, targets []s
 func (e *meowEngine) supports(ev *events.CallOffer) bool { return e.client.SupportsVoiceOffer(ev) }
 
 func (e *meowEngine) prepare(ev *events.CallOffer) voiceLink {
-	c := e.client.PrepareVoice(ev)
+	return e.preparedLink(e.client.PrepareVoice(ev), ev.CallID, ev.CallCreator)
+}
+
+func (e *meowEngine) prepareRoom(room *signaling.GroupCallUpdate) voiceLink {
+	return e.preparedLink(e.client.PrepareVoiceRoom(room), room.CallID, room.CallCreator)
+}
+
+func (e *meowEngine) preparedLink(c *mc.Call, id string, creator types.JID) voiceLink {
 	if c == nil {
 		return nil
 	}
-	if c.ID() != ev.CallID || c.Peer().ToNonAD() != ev.CallCreator.ToNonAD() || c.IsVideo() || c.State() != mc.CallPhaseRinging {
+	if c.ID() != id || c.Peer().ToNonAD() != creator.ToNonAD() || c.IsVideo() || c.State() != mc.CallPhaseRinging {
 		e.client.ForgetVoice(c.ID())
 		return nil
 	}

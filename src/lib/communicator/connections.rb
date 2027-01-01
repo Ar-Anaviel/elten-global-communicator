@@ -223,6 +223,7 @@ module Communicator
       return unless leaving
       finish_live_call(@live_session, failure: reason) if live_call? && @live_session.source.equal?(leaving)
       remaining = @source.without(leaving)
+      cancel_schedule_work(removed)
       cancel_poll
       cancel_reads(removed)
       removed.each { |key| cancel_resume(key) if @resumes.key?(key) && direct?(key) }

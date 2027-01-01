@@ -134,6 +134,7 @@ module Communicator
       return unless chat.same_thread?(@inbox.chats[chat.key])
       ids.each do |id|
         @read_queue.delete([chat.key, id])
+        @read_queue.delete([chat.key, id, :played])
         @inbox.bookmark(chat.key, id, false) if @inbox.bookmarked?(chat.key, id)
       end
       @media_cache&.forget_message_ids(chat, ids) if direct_network(chat)

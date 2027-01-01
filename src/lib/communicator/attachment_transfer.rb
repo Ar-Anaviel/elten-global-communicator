@@ -2,6 +2,141 @@ require "tmpdir"
 require "securerandom"
 
 module Communicator
+  # Keep the recovery record in EGK's cache, outside the transfer directory
+  # shared with the bridge. It contains identities only, never a path to delete.
+  class TransferCleanup
+    MARKER = /\Aegk-transfer-([a-f0-9]{32})\.lock\z/
+    RECORD = /\A[a-f0-9]{32}(?: \d+){4}(?: \d+ \d+\/\d+)?(?:\ncancel \d+ \d+)?\z/
+
+    def initialize(cache)
+      raise IOError if File.symlink?(cache)
+      @cache = File.realpath(cache)
+      @owner = File.lstat(@cache)
+      @pending = true
+    end
+
+    def schedule?
+      return false unless @pending
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      return false if @next_attempt && now < @next_attempt
+      @next_attempt = now + 5
+      true
+    end
+
+    def register(id, directory, file)
+      return unless current?
+      path = File.join(@cache, "egk-transfer-#{id}.lock")
+      lock = File.open(path, BridgeRuntime::LOCK_FLAGS | File::CREAT | File::EXCL, 0o600)
+      raise IOError unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+      lock.write(identity(id, directory, file))
+      lock.flush
+      lock
+    rescue StandardError
+      lock&.close
+      raise
+    end
+
+    def sealed(lock, file)
+      lock.write(" #{file.size} #{file.mtime.to_r}")
+      lock.flush
+    end
+
+    def release(lock, complete, cancel = nil)
+      if !complete && cancel
+        lock.write("\ncancel #{cancel.dev} #{cancel.ino}")
+        lock.flush
+      end
+      path = lock.path
+      return unless BridgeRuntime.matching_lock?(lock, path)
+      original = File.lstat(path)
+      lock.close
+      if complete
+        File.delete(path) if current? && same_file?(path, original)
+      else
+        @pending = true
+      end
+    rescue SystemCallError, IOError
+      @pending = true
+    ensure
+      lock.close unless lock.closed?
+    end
+
+    def sweep
+      @pending = false
+      return unless current?
+      Dir.each_child(@cache) do |name|
+        id = MARKER.match(name)&.[](1)
+        next unless id
+        marker = File.join(@cache, name)
+        next unless BridgeRuntime.ordinary_file?(marker)
+        File.open(marker, BridgeRuntime::LOCK_FLAGS) do |lock|
+          next unless lock.flock(File::LOCK_EX | File::LOCK_NB) && BridgeRuntime.matching_lock?(lock, marker)
+          next if lock.stat.size > 512
+          release(lock, true) if recover(id, lock.read(513).to_s)
+        end
+      rescue SystemCallError, IOError
+        @pending = true
+      end
+    rescue SystemCallError, IOError
+      @pending = true
+    end
+
+    private
+
+    def current?
+      stat = File.lstat(@cache)
+      stat.directory? && stat.dev == @owner.dev && stat.ino == @owner.ino && !File.symlink?(@cache)
+    rescue Errno::ENOENT
+      false
+    end
+
+    def identity(id, directory, file)
+      "#{id} #{directory.dev} #{directory.ino} #{file.dev} #{file.ino}"
+    end
+
+    def same_file?(path, original)
+      return false unless BridgeRuntime.ordinary_file?(path)
+      stat = File.lstat(path)
+      stat.dev == original.dev && stat.ino == original.ino
+    end
+
+    def recover(id, record)
+      return false unless RECORD.match?(record) && record.start_with?("#{id} ")
+      directory = File.join(AttachmentTransfer.base, "egk-transfer-#{id}")
+      begin
+        owner = File.lstat(directory)
+      rescue Errno::ENOENT
+        return true
+      end
+      return false unless BridgeRuntime.ordinary?(directory)
+      return false unless record.start_with?("#{id} #{owner.dev} #{owner.ino} ")
+      saved, cancelled = record.split("\n", 2)
+      entries = Dir.children(directory)
+      names = entries - ["cancel"]
+      if names.one?
+        name = names.first
+        return false unless name == "payload" || name == AttachmentTransfer.playback_name(File.extname(name))
+        path = File.join(directory, name)
+        return false unless BridgeRuntime.ordinary_file?(path)
+        stat = File.lstat(path)
+        stamp = identity(id, owner, stat)
+        return false unless (name == "payload" && saved == stamp) || saved == "#{stamp} #{stat.size} #{stat.mtime.to_r}"
+        File.delete(path)
+      elsif !names.empty?
+        return false
+      end
+      if entries.include?("cancel")
+        marker = File.join(directory, "cancel")
+        return false unless BridgeRuntime.ordinary_file?(marker)
+        stat = File.lstat(marker)
+        return false unless stat.size.zero? && cancelled == "cancel #{stat.dev} #{stat.ino}"
+        File.delete(marker)
+      end
+      Dir.rmdir(directory)
+      true
+    end
+  end
+
   # Only the random identifier crosses the control pipe. Both ends derive
   # the same private directory and never use a remote filename as a path.
   class AttachmentTransfer
@@ -10,12 +145,30 @@ module Communicator
     CHUNK = 512 * 1024
     attr_reader :id, :bytesize
 
-    def initialize
-      @id = SecureRandom.hex(16).freeze
+    def self.base
       base = File::ALT_SEPARATOR ? [ENV["TMP"], ENV["TEMP"]].find { |v| v && !v.empty? } : ENV["TMPDIR"]
       base = File::ALT_SEPARATOR ? Dir.tmpdir : "/tmp" if !base || base.empty?
       raise IOError unless LocalExport.local_folder?(base)
-      @directory = File.join(base, "egk-transfer-#{id}")
+      File.realpath(base)
+    end
+
+    def self.setup_cleanup(host)
+      @cleanup = host.respond_to?(:cache_path) ? TransferCleanup.new(host.cache_path("")) : nil
+    rescue SystemCallError, IOError, ArgumentError
+      @cleanup = nil
+    end
+
+    def self.cleanup = @cleanup
+
+    def self.playback_name(extension)
+      return "track#{extension}" if extension == ".aac" || DownloadedFile::AUDIO_EXTENSIONS.include?(extension)
+      "movie#{extension}" if VideoFile::EXTENSIONS.include?(extension)
+    end
+
+    def initialize(cleanup: AttachmentTransfer.cleanup)
+      @cleanup = cleanup
+      @id = SecureRandom.hex(16).freeze
+      @directory = File.join(self.class.base, "egk-transfer-#{id}")
       Dir.mkdir(@directory, 0o700)
       @identity = File.lstat(@directory)
       @path = File.join(@directory, "payload")
@@ -27,11 +180,21 @@ module Communicator
     def inspect = "#<AttachmentTransfer>"
     alias to_s inspect
 
-    def self.receive(name, expected, token, video: false)
+    def self.voice_file?(message)
+      media = message.attachment
+      media.is_a?(MediaInfo) && (!media.bytes || media.bytes > Document::MAX_BYTES)
+    end
+
+    def self.release(value)
+      return value.close if value.is_a?(AttachmentTransfer) || value.is_a?(DownloadedFile)
+      Secrets.erase(value)
+    end
+
+    def self.receive(name, expected, token, video: false, voice: false)
       transfer = new
       result = yield transfer
       token.raise_if_cancelled!
-      unless result["transfer"] == transfer.id && !result["data"]
+      unless result["transfer"] == transfer.id && !result["data"] && !result["audio"]
         LocalFile.issue(:receive, :media_mismatch, :integrity)
         raise Failure.new(:media_mismatch)
       end
@@ -39,18 +202,36 @@ module Communicator
         LocalFile.issue(:receive, :media_mismatch, :size_mismatch)
         raise Failure.new(:media_mismatch)
       end
+      if voice
+        transfer.finish(result["size"])
+        if transfer.bytesize > Document::MAX_BYTES
+          file = transfer
+          return file
+        end
+        data = transfer.read { |input| input.read(transfer.bytesize + 1) }
+        raise Failure.new(:media_mismatch) unless data&.bytesize == transfer.bytesize && transfer.valid?
+        return data
+      end
       name = result["name"] unless DownloadedFile.valid_name?(name, video: video)
       unless DownloadedFile.valid_name?(name, video: video)
         LocalFile.issue(:receive, :invalid_name, :format)
         raise Failure.new(:format)
       end
       file = transfer.downloaded(name, result["size"])
+    rescue SystemCallError, IOError => e
+      LocalFile.issue(:receive, :media_storage, :unreadable, error: e)
+      raise Failure.new(:media_storage), cause: nil
     ensure
       transfer&.close unless file
     end
 
     def write
-      File.open(@path, "wbx", 0o600) { |out| yield out }
+      File.open(@path, "wbx", 0o600) do |out|
+        raise IOError unless File.identical?(out, @path)
+        @created = File.lstat(@path)
+        @lock = @cleanup&.register(id, @identity, @created)
+        yield out
+      end
     rescue SystemCallError, IOError => e
       LocalFile.issue(:write, :media_storage, :exception, error: e)
       raise Failure.new(:media_storage), cause: nil
@@ -67,10 +248,13 @@ module Communicator
         LocalFile.issue(:finish, :media_mismatch, :size_mismatch)
         raise Failure.new(:media_mismatch)
       end
+      raise Failure.new(:media_mismatch) if @created && (@created.dev != stat.dev || @created.ino != stat.ino)
       @bytesize = size
+      @lock ||= @cleanup&.register(id, @identity, stat)
+      @cleanup.sealed(@lock, stat) if @lock && !@stat
       @stat = stat
       self
-    rescue SystemCallError => e
+    rescue SystemCallError, IOError => e
       LocalFile.issue(:finish, :media_storage, :unreadable, error: e)
       raise Failure.new(:media_storage), cause: nil
     end
@@ -106,15 +290,16 @@ module Communicator
       end
     end
 
-    def playback_path(extension)
+    def playback_path(extension = nil)
       raise Failure.new(:media_storage) unless valid?
-      unless VideoFile::EXTENSIONS.include?(extension) || DownloadedFile::AUDIO_EXTENSIONS.include?(extension)
+      extension ||= File.extname(@path)
+      name = self.class.playback_name(extension)
+      unless name
         LocalFile.issue(:playback, :format, :unsupported)
         raise Failure.new(:format)
       end
       return @path if @path.end_with?(extension)
-      stem = DownloadedFile::AUDIO_EXTENSIONS.include?(extension) ? "track" : "movie"
-      video = File.join(@directory, stem + extension)
+      video = File.join(@directory, name)
       if File.exist?(video) || File.symlink?(video)
         LocalFile.issue(:playback, :media_storage, :duplicate)
         raise Failure.new(:media_storage)
@@ -129,27 +314,41 @@ module Communicator
     def close
       return true unless @identity
       return false unless owned?(:cleanup)
-      File.delete(@path) if File.file?(@path) && !File.symlink?(@path)
+      return false unless remove_payload
       Dir.rmdir(@directory)
       @identity = nil
       true
-    rescue Errno::EACCES, Errno::ENOTEMPTY, Errno::EBUSY => e
+    rescue Errno::EACCES, Errno::ENOTEMPTY, Errno::EBUSY, Errno::EPERM => e
       LocalFile.issue(:cleanup, :cleanup_failed, e.is_a?(Errno::EACCES) ? :denied : :busy, error: e)
-      mark_cancelled if owned?(:cancel)
+      cancel = mark_cancelled if owned?(:cancel)
       false
     rescue SystemCallError => e
       LocalFile.issue(:cleanup, :cleanup_failed, :exception, error: e)
       false
+    ensure
+      @cleanup.release(@lock, @identity.nil?, cancel) if @lock
+      @lock = nil
     end
 
     private
 
+    def remove_payload
+      if BridgeRuntime.ordinary_file?(@path)
+        stat = File.lstat(@path)
+        source = @stat || @created
+        return false if source && (stat.dev != source.dev || stat.ino != source.ino)
+        File.delete(@path)
+      end
+      true
+    end
+
     def mark_cancelled
-      File.open(File.join(@directory, "cancel"), "wbx", 0o600) {}
+      File.open(File.join(@directory, "cancel"), "wbx", 0o600) { |io| File.lstat(io.path) }
     rescue Errno::EEXIST
       nil
     rescue SystemCallError => e
       LocalFile.issue(:cancel, :cleanup_failed, :exception, error: e)
+      nil
     end
 
     def owned?(step = :verify)

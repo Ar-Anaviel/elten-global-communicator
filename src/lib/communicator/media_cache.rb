@@ -96,8 +96,7 @@ module Communicator
       write(entry, value, token) if entry
       value
     rescue EltenAPI::Tasks::Cancelled, EltenAPI::Tasks::TimedOut
-      value.close if value.is_a?(DownloadedFile)
-      Secrets.erase(value) if value.is_a?(String)
+      AttachmentTransfer.release(value)
       raise
     ensure
       LOCK.synchronize { IN_FLIGHT.delete(entry) } if entry
@@ -185,7 +184,7 @@ module Communicator
       digest = Digest::SHA256.hexdigest(identity)
       name = "#{message_prefix(chat, message.id)}#{digest[0, 32]}.media"
       path = File.join(directory, name)
-      Entry.new(path, digest, network, @generation, !voice && metadata ? media.bytes : nil, voice)
+      Entry.new(path, digest, network, @generation, metadata ? media.bytes : nil, voice)
     rescue *STORE_ERRORS => e
       issue(:media_lookup, e)
       nil
@@ -288,8 +287,7 @@ module Communicator
       nil
     ensure
       Secrets.erase(key)
-      Secrets.erase(value) if !accepted && value.is_a?(String)
-      value.close if !accepted && value.is_a?(DownloadedFile)
+      AttachmentTransfer.release(value) unless accepted
     end
 
     def write(entry, value, token)

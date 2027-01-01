@@ -17,6 +17,12 @@ const ringLifetime = time.Minute
 
 var callToken = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+func newCallToken() string {
+	var token [16]byte
+	rand.Read(token[:])
+	return hex.EncodeToString(token[:])
+}
+
 // Keep network IDs and routing details inside this session. A new random token
 // prevents a delayed GUI action from matching a later session or a reused ID.
 type incomingCall struct {
@@ -207,9 +213,7 @@ func (s *session) callEvent(raw any, now time.Time) {
 	if offer != nil && s.canOfferVoice(c, offer) {
 		c.offer = offer
 	}
-	var token [16]byte
-	rand.Read(token[:])
-	c.id = hex.EncodeToString(token[:])
+	c.id = newCallToken()
 	if t.offers == nil {
 		t.offers = make(map[string]*incomingCall)
 	}

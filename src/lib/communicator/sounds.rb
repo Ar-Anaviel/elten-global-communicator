@@ -121,7 +121,7 @@ module Communicator
       when "ring" then @ring_options
       else @event_options
       end
-      name = NotificationPreferences.label(kind)
+      name = NotificationPreferences.label(kind, network: network)
       header = kind == "ring" ? Language.text("Ringtone. %{name}") : Language.text("Sound. %{name}")
       @menus[key] = options
       @fields[key] = build_fields(key, options, header % { name: name })
@@ -278,7 +278,7 @@ module Communicator
 
     def missing_file(key)
       network, _, kind = key.partition("_")
-      type = NotificationPreferences.label(kind.empty? ? "private" : kind)
+      type = NotificationPreferences.label(kind.empty? ? "private" : kind, network: network)
       alert(Language.text("%{name}. %{type}. Sound file missing. Use the “%{button}” button or change the notification sound.") %
         { name: NETWORKS.fetch(network), type: type, button: pick_label(key) })
     end

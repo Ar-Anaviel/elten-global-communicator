@@ -193,7 +193,8 @@ func (srv *server) execute(req request) (out response) {
 	if req.MediaKind != "" && req.Op != "document" && req.Op != "send_voice" {
 		return fail("format")
 	}
-	if req.Transfer != "" && (req.Op != "download" && req.Op != "document" && req.Op != "forward" || !transfer.Valid(req.Transfer)) {
+	if req.Transfer != "" && (req.Op != "download" && req.Op != "document" && req.Op != "forward" &&
+		req.Op != "send_voice" && req.Op != "voice" || !transfer.Valid(req.Transfer)) {
 		return fail("format")
 	}
 	if req.Options != nil && req.Op != "send_poll" {
@@ -227,10 +228,12 @@ func (srv *server) execute(req request) (out response) {
 		}
 		return reply
 	}
-	if req.Ticket != "" || req.Action != "" || req.Audio != nil {
+	if req.Op != "group_change" && (req.Ticket != "" || req.Action != "") || req.Audio != nil {
 		return fail("format")
 	}
-	if req.Op != "delete" && req.Op != "delete_scopes" && (req.Scope != "" || req.DeleteRevision != "" || req.Op != "call_desktop" && req.Account != "") {
+	if req.Op != "delete" && req.Op != "delete_scopes" && (req.Scope != "" || req.DeleteRevision != "" ||
+		req.Account != "" && req.Op != "call_desktop" && req.Op != "played" && req.Op != "recording" && req.Op != "presence" &&
+			req.Op != "schedule_target" && !req.groupOperation()) {
 		return fail("format")
 	}
 	if req.Op != "forward" && (req.Target != "" || req.ForwardToken != "") {
@@ -240,6 +243,10 @@ func (srv *server) execute(req request) (out response) {
 		return fail("format")
 	}
 	switch req.Op {
+	case "group_members", "group_change":
+		if !req.validGroupRequest() {
+			return fail("format")
+		}
 	case "delete", "delete_scopes":
 		if !req.validDelete() {
 			return fail("format")
@@ -275,7 +282,8 @@ func (srv *server) execute(req request) (out response) {
 			return fail("format")
 		}
 	case "hello":
-		return response{"ok": true, "protocol": 1, "desktop": desktopAvailable(), "voice_call": voiceCodec, "voice_group_dial": voiceCodec == "pcm48"}
+		return response{"ok": true, "protocol": 1, "desktop": desktopAvailable(), "voice_call": voiceCodec,
+			"voice_group_dial": voiceCodec == "pcm48", "voice_group_join": voiceCodec == "pcm48", "group_management": true}
 	case "logout":
 		return srv.close(true)
 	case "close":
@@ -333,12 +341,32 @@ func (srv *server) execute(req request) (out response) {
 		if req.Limit < 1 || req.Limit > 200 {
 			return fail("format")
 		}
+	case "played":
+		if !callToken.MatchString(req.Account) || !validID(req.Chat) || !validID(req.ID) ||
+			req != (request{Op: req.Op, Account: req.Account, Chat: req.Chat, ID: req.ID}) {
+			return fail("format")
+		}
+	case "schedule_target":
+		if !callToken.MatchString(req.Account) || historyAddress(req.Chat).IsEmpty() ||
+			req != (request{Op: req.Op, Account: req.Account, Chat: req.Chat}) {
+			return fail("format")
+		}
+	case "presence":
+		if !req.validPresence() {
+			return fail("format")
+		}
+	case "recording":
+		if !callToken.MatchString(req.Account) || !validID(req.Chat) || req.Value == nil ||
+			req != (request{Op: req.Op, Account: req.Account, Chat: req.Chat, Value: req.Value}) {
+			return fail("format")
+		}
 	case "typing":
 		if !validID(req.Chat) || req != (request{Op: "typing", Chat: req.Chat, Value: req.Value}) {
 			return fail("format")
 		}
 	case "voice":
-		if !validID(req.ID) || !validID(req.Chat) || req != (request{Op: req.Op, Chat: req.Chat, ID: req.ID, Value: req.Value}) {
+		if !validID(req.ID) || !validID(req.Chat) || req.Transfer != "" && req.Value != nil ||
+			req != (request{Op: req.Op, Chat: req.Chat, ID: req.ID, Value: req.Value, Transfer: req.Transfer}) {
 			return fail("format")
 		}
 	case "read_empty":
@@ -386,7 +414,7 @@ func (srv *server) execute(req request) (out response) {
 		timeout = 17 * time.Second
 	} else if req.prefetchVoice() {
 		timeout = 4 * time.Second
-	} else if req.Op == "voice" {
+	} else if req.Op == "voice" && req.Transfer == "" {
 		// Leave room for a phone lookup and the transfer before the 35s IPC deadline.
 		timeout = 30 * time.Second
 	} else if req.Transfer != "" || req.Op == "album" || req.Op == "forward" && req.ForwardToken != "" {
@@ -434,15 +462,31 @@ func parseRequest(data []byte) (request, bool) {
 	if valid && (req.Op == "delete" || req.Op == "delete_scopes") {
 		valid = unambiguousDelete(data, req.Op)
 	}
+	if valid && req.groupOperation() {
+		valid = exactFields(json.NewDecoder(bytes.NewReader(data)), req.groupFields())
+	}
+	if valid && (req.Op == "presence" || req.Op == "schedule_target") {
+		fields := map[string]bool{"op": true, "account": true, "chat": true}
+		if req.Op == "presence" {
+			fields["value"] = true
+		}
+		valid = exactFields(json.NewDecoder(bytes.NewReader(data)), fields)
+	}
 	limit := messagetext.FrameLimit(req.Op, messagetext.WhatsApp)
 	switch req.Op {
+	case "group_change":
+		if req.Action == "mention" {
+			limit = messagetext.FrameLimit("send", messagetext.WhatsApp)
+		}
 	case "document", "album":
 		limit = messagetext.AttachmentFrameLimit(req.Op, req.Text != "", messagetext.WhatsAppCaption)
 		if req.Op == "document" && req.Transfer == "" && req.Data != nil {
 			limit += 8 << 20
 		}
 	case "send_voice":
-		limit = documentFrameLimit
+		if req.Transfer == "" && req.Data != nil {
+			limit = documentFrameLimit
+		}
 	}
 	return req, valid && len(data) <= limit
 }

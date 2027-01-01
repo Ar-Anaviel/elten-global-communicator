@@ -584,13 +584,14 @@ module RecordingFixtures
     head + opus_page(0, 0, "x" * 220, 2) * count + opus_page(0, 0, "x" * rest, 3) + eos
   end
 
-  def check_voice_limits(client, destination)
+  def check_voice_envelope(client, destination)
     limit = Communicator::Document::MAX_BYTES
-    note = Communicator::VoiceNote.from_recording(clip(900 * 48_000, size: limit))
+    note = Communicator::VoiceNote.from_recording(clip(3_601 * 48_000, size: limit))
     assert_equal limit, note.bytes.bytesize
-    assert_equal 900, note.seconds
-    [note.with(seconds: 901), note.with(bytes: note.bytes + "x")].each do |too_large|
-      assert_raises(Communicator::Failure) { client.send_voice(destination, too_large, @token) }
+    assert_equal 3_601, note.seconds
+    [note.with(seconds: 0), note.with(seconds: Communicator::MediaInfo::MAX_SECONDS + 1),
+      note.with(bytes: note.bytes + "x")].each do |invalid|
+      assert_raises(Communicator::Failure) { client.send_voice(destination, invalid, @token) }
     end
     client.send_voice(destination, note, @token)
   end
@@ -599,10 +600,26 @@ end
 class TelegramTest
   include RecordingFixtures
 
-  def test_voice_at_both_limits_uses_the_generated_file_transfer
+  def test_large_recordings_keep_the_telegram_media_type_and_part_size
+    bytes = clip(86_401 * VoiceNote::RATE, size: Document::MAX_BYTES + 137)
+    { voice: "voice_note", audio: "audio" }.each do |kind, field|
+      destination = upload_chat
+      note = VoiceNote.from_recording(bytes, kind: kind)
+      assert_instance_of AttachmentTransfer, note.bytes
+      assert_equal "90", @client.send_voice(destination, note, @token)
+      assert_equal bytes, @wire.parts.map(&:last).join
+      assert_equal 86_401, @wire.message.dig("input_message_content", field, "duration")
+      assert_operator @wire.sizes.max, :<, BridgePipe::REQUEST_LIMIT
+      assert_equal "#{kind}.ogg", @wire.message.dig("input_message_content", field, field, "original_path")
+    ensure
+      note&.close
+    end
+  end
+
+  def test_long_voice_at_inline_size_threshold_uses_the_generated_file_transfer
     destination = upload_chat
-    check_voice_limits(@client, destination)
-    assert_equal 900, @wire.message.dig("input_message_content", "voice_note", "duration")
+    check_voice_envelope(@client, destination)
+    assert_equal 3_601, @wire.message.dig("input_message_content", "voice_note", "duration")
     assert_equal Document::MAX_BYTES, @wire.parts.sum { |_, bytes| bytes.bytesize }
     assert_operator @wire.sizes.max, :<, BridgePipe::REQUEST_LIMIT
   end
@@ -610,6 +627,64 @@ end
 
 class BridgeMessagesTest
   include RecordingFixtures
+
+  def test_large_voice_and_import_use_only_a_private_transfer_identifier
+    bytes = clip(86_401 * VoiceNote::RATE, size: Document::MAX_BYTES + 1)
+    each_bridge do |client, destination, pipe, log|
+      requests = []
+      pipe.define_singleton_method(:call) do |query, _, timeout:|
+        path = File.join(Dir.tmpdir, "egk-transfer-#{query.fetch('transfer')}", "payload")
+        requests << [query, timeout, path, File.binread(path)]
+        { "id" => "accepted" }
+      end
+      [:voice, :audio].each do |kind|
+        note = VoiceNote.from_recording(bytes, kind: kind)
+        assert_equal "accepted", client.send_voice(destination, note, @token)
+        query, timeout, path, payload = requests.last
+        refute query.key?("data")
+        assert_equal 86_401, query["seconds"] if client.is_a?(WhatsApp)
+        assert_equal (kind == :audio), query.key?("media_kind")
+        assert_equal "audio", query["media_kind"] if kind == :audio
+        assert_equal bytes, payload
+        assert_equal AttachmentTransfer::PIPE_TIMEOUT, timeout
+        assert_operator JSON.generate(query).bytesize, :<, BridgePipe::REQUEST_LIMIT
+        refute_includes log.report, query["transfer"]
+        note.close
+        refute File.exist?(File.dirname(path))
+      ensure
+        note&.close
+      end
+    end
+  end
+
+  def test_large_voice_download_checks_the_size_and_token_in_both_bridges
+    bytes = clip(900 * VoiceNote::RATE, size: Document::MAX_BYTES + 1)
+    each_bridge do |client, destination, pipe, _|
+      size = client.is_a?(Messenger) ? nil : bytes.bytesize
+      item = client.history(destination, nil, @token).items.first.with(
+        voice_seconds: 900, attachment: DownloadableMedia.build("voice", nil, size, 900))
+      path = fault = nil
+      pipe.define_singleton_method(:call) do |query, _, timeout:|
+        id = query.fetch("transfer")
+        path = File.join(Dir.tmpdir, "egk-transfer-#{id}", "payload")
+        File.open(path, "wbx", 0o600) { |out| out.write(bytes) }
+        { "id" => query.fetch("id"), "transfer" => fault == :id ? "x" : id,
+          "size" => bytes.bytesize + (fault == :size ? 1 : 0), "audio" => (+"bogus" if fault == :extra) }
+      end
+      data = client.voice(destination, item, @token)
+      assert_instance_of AttachmentTransfer, data
+      assert_equal bytes, data.read(&:read)
+      data.close
+      refute File.exist?(File.dirname(path))
+      [:size, :id, :extra].each do |problem|
+        fault = problem
+        assert_equal :media_mismatch, assert_raises(Failure) { client.voice(destination, item, @token) }.reason
+        refute File.exist?(File.dirname(path))
+      end
+    ensure
+      data&.close
+    end
+  end
 
   def test_messenger_imported_audio_voice_and_mp3_document_use_distinct_wire_fields
     each_bridge do |client, destination, pipe, log|
@@ -639,7 +714,7 @@ class BridgeMessagesTest
     end
   end
 
-  def test_whatsapp_and_messenger_voice_at_both_limits_fit_one_envelope
+  def test_whatsapp_and_messenger_long_voice_at_inline_size_threshold_fit_one_envelope
     each_bridge do |client, destination, pipe, _|
       transport = client.is_a?(Messenger) ? MessengerPipe : WhatsAppPipe
       sizes = []
@@ -647,7 +722,7 @@ class BridgeMessagesTest
         sizes << transport.allocate.send(:encode, query).bytesize
         { "id" => "accepted" }
       end
-      check_voice_limits(client, destination)
+      check_voice_envelope(client, destination)
       assert_equal 1, sizes.size
       assert_operator sizes.first, :>, Document::MAX_BASE64_BYTES
     end
@@ -699,6 +774,18 @@ class MediaWorkflowTest < Minitest::Test
 
   def with_voice_encoder(duration, bitrate, mode: :voip, settings: nil)
     fake_audio = Module.new
+    fake_audio.const_set(:EncodingError, Class.new(StandardError))
+    renderer = fake_audio.const_set(:Renderer, Class.new)
+    renderer.define_singleton_method(:render) do |source, output, encoder, metadata|
+      data = source.encode(encoder: encoder, metadata: metadata)
+      offset = 0
+      while offset < data.bytesize
+        chunk = data.byteslice(offset, 32_768)
+        output.write(chunk)
+        offset += chunk.bytesize
+      end
+      output
+    end
     fake_audio.define_singleton_method(:duration) { duration }
     fake_audio.define_singleton_method(:open) { |_path| self }
     fake_audio.define_singleton_method(:downmix) do |to:|
@@ -1081,18 +1168,106 @@ class MediaWorkflowTest < Minitest::Test
     assert_equal control.edited, control.get_tags(false)
   end
 
-  def test_large_fifteen_minute_recording_is_converted_before_checking_the_upload_limit
-    complete = clip(900 * VoiceNote::RATE)
-    with_voice_encoder(900.0, 48) do |audio|
-      audio.define_singleton_method(:encode) { |**| complete }
-      recording_session do |control|
-        control.clip = clip(900 * VoiceNote::RATE, size: Document::MAX_BYTES + 1)
-        in_thread do |form, _, _, voice|
-          voice.press
-          send_button(form).press
-          sent = @pipe.requests.select { |r| r["op"] == "send_voice" }
-          assert_equal [900], sent.map { |r| r["seconds"] }
-          assert_equal complete, sent.first["data"].unpack1("m0")
+  def test_large_import_preview_and_upload_keep_the_original_private
+    complete = clip(7_201 * VoiceNote::RATE, size: Document::MAX_BYTES + 1)
+    with_voice_encoder(7_201.0, 48, mode: :audio) do |source|
+      source.define_singleton_method(:encode) { |metadata:, **| complete if metadata.empty? }
+      recording_session do |session|
+        Dir.mktmpdir do |dir|
+          session.import = File.join(dir, "private.wav")
+          File.binwrite(session.import, session.clip = "private content")
+          recorder = VoiceRecorder.new(VoiceRecorder.path(@host))
+          begin
+            assert recorder.show
+            assert_equal session.import, session.button.get_recording_file
+            preview = nil
+            Form.steps = [proc do |form|
+              player = form.fields.first
+              preview = player.file
+              assert player.playing?
+              assert_nil player.stream
+              assert_equal complete, File.binread(preview)
+              form.cancel_button.press
+            end]
+            session.button.send(:player, session.import)
+            refute File.exist?(File.dirname(preview))
+            note = recorder.prepare
+            assert_equal :audio, note.kind
+            assert_equal 7_201, note.seconds
+            assert_equal complete, note.bytes.read(&:read)
+            assert_equal "private content", File.binread(session.import)
+          ensure
+            Form.steps = []
+            note&.close
+            recorder.close
+          end
+        end
+      end
+    end
+  end
+
+  def test_cancelling_a_long_opus_render_removes_the_partial_transfer
+    with_voice_encoder(7_201.0, 48, mode: :audio) do |source|
+      path = nil
+      source.define_singleton_method(:encode) { |**| raise "unexpected in-memory encoding" }
+      source::Renderer.define_singleton_method(:render) do |_, output, _, _|
+        path = output.file.path
+        output.write("partial")
+        output.token.cancel
+        output.write("unexpected")
+      rescue EltenAPI::Tasks::Cancelled
+        raise ::Audio::EncodingError
+      end
+      error = assert_raises(Failure) { VoiceNote.encode("private.wav", mono: false, kind: :audio) }
+      assert_equal :interrupted, error.reason
+      refute_nil path
+      refute Dir.exist?(File.dirname(path))
+      refute_includes @hub.diagnostics.report, path
+    end
+  end
+
+  def test_long_import_keeps_fractional_tail_and_rejects_a_truncated_stream
+    with_voice_encoder(900.05, 48, mode: :audio) do |source|
+      complete = clip(900 * VoiceNote::RATE + 2_400)
+      source.define_singleton_method(:encode) { |**| complete }
+      note = VoiceNote.encode("private.wav", mono: false, kind: :audio)
+      assert_equal 900, note.seconds
+      assert_equal complete, note.bytes
+    end
+    with_voice_encoder(3_601.0, 48, mode: :audio) do |source|
+      truncated = clip(900 * VoiceNote::RATE)
+      source.define_singleton_method(:encode) { |**| truncated }
+      error = assert_raises(Failure) { VoiceNote.encode("private.wav", mono: false, kind: :audio) }
+      assert_equal :recording_encode, error.reason
+    end
+  end
+
+  def test_long_recording_keeps_its_original_bytes_on_retry
+    complete = clip(4_201 * VoiceNote::RATE, size: Document::MAX_BYTES + 1)
+    sent = []
+    @pipe.define_singleton_method(:call) do |request, token, **options|
+      if request["op"] == "send_voice"
+        path = File.join(Dir.tmpdir, "egk-transfer-#{request.fetch('transfer')}", "payload")
+        sent << [request, path, File.binread(path)]
+      end
+      super(request, token, **options)
+    end
+    recording_session do |control|
+      control.clip = complete
+      in_thread do |form, _, _, voice|
+        voice.press
+        @pipe.reject = :media_host
+        send_button(form).press
+        assert_equal complete, File.binread(control.path)
+        @pipe.reject = nil
+        send_button(form).press
+        assert_equal 2, sent.length
+        refute_equal sent.first[1], sent.last[1]
+        sent.each do |request, path, data|
+          assert_equal 4_201, request["seconds"]
+          refute request.key?("data")
+          assert_equal complete, data
+          refute File.exist?(File.dirname(path))
         end
       end
     end

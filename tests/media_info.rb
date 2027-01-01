@@ -34,6 +34,18 @@ class MediaInfoTest < Minitest::Test
     assert_equal false, MediaInfo.beeper(nil)
   end
 
+  def test_media_duration_in_all_routes_is_independent_of_editor_and_storage_thresholds
+    [901, 3601, 86_401, 604_801, MediaInfo::MAX_SECONDS].each do |seconds|
+      assert_equal seconds, MediaInfo.voice_duration(seconds)
+      assert_equal seconds, MediaInfo.beeper([{ "type" => "audio", "duration" => seconds }]).seconds
+      assert_equal seconds, MediaInfo.telegram("@type" => "messageAudio", "audio" => { "duration" => seconds }).seconds
+      assert_equal seconds, MediaInfo.whatsapp("attachment" => true, "media" => { "kind" => "voice", "seconds" => seconds }).seconds
+    end
+    assert_equal 0, MediaInfo.voice_duration(0)
+    [nil, -1, "901", 3.5, MediaInfo::MAX_SECONDS + 1].each { |value| assert_nil MediaInfo.voice_duration(value) }
+    assert_nil MediaInfo.build("voice", nil, 100, MediaInfo::MAX_SECONDS + 1).seconds
+  end
+
   def test_beeper_no_identifiers_and_multiple_attachments
     first = { "type" => "img", "id" => "mxc://sensitive", "fileName" => "Zdjęcie.jpg",
       "fileSize" => 2097, "posterImg" => "private" }
@@ -48,6 +60,15 @@ class MediaInfoTest < Minitest::Test
 end
 
 class WhatsAppTest
+  def test_history_keeps_long_voice_message_playable
+    @pipe.messages = [{ "id" => "m1", "sender" => "Jan", "time" => 1720000000, "text" => "",
+      "mine" => false, "voice" => true, "duration" => 86_401, "attachment" => true,
+      "media" => { "kind" => "voice", "seconds" => 86_401, "bytes" => 128 } }]
+    item = @hub.history(connect).items.first
+    assert_equal 86_401, item.voice_seconds
+    assert_equal 86_401, item.attachment.seconds
+  end
+
   def test_whatsapp_document_is_not_downloaded_and_keeps_caption
     @pipe.messages = [{ "id" => "m1", "sender" => "Jan", "time" => 1720000000, "text" => "Zestawienie",
       "mine" => false, "attachment" => true, "media" => { "kind" => "document", "name" => "Łódź.pdf", "bytes" => 1024 } }]

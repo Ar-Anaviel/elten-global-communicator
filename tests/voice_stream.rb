@@ -14,7 +14,7 @@ class VoiceStreamTest < Minitest::Test
       token.raise_if_cancelled!
       raise "unexpected request" unless q["op"] == "voice_call" && q["account"] == "a" * 32
       action = q.fetch("action")
-      @initial = q if %w[dial dial_group accept].include?(action)
+      @initial = q if %w[dial dial_group join_group accept].include?(action)
       @actions << action
       state = action == "end" ? "ended" : @state
       r = { "state" => state, "ticket" => mismatch && action != "end" ? "x" * 32 : q["ticket"] }
@@ -453,6 +453,20 @@ class VoiceStreamTest < Minitest::Test
     assert CallHistory.new.outgoing(group).group
   end
 
+  def test_joining_an_active_room_never_dials_the_group
+    group = @chat.with(id: "12345@g.us", title: "Klub", group: true, group_call_ref: "a" * 32)
+    verify = ->(chat, invitation) { !invitation && chat == group }
+    @stream = VoiceStream.new(@pipe, @account, audio: @audio, verify: verify)
+    assert_raises(Failure) { @stream.start_live(@ticket, group.with(group_call_ref: nil), nil, @token) }
+    assert_empty @pipe.actions
+    @pipe.state = "connecting"
+    @stream.start_live(@ticket, group, nil, @token)
+    assert_equal %w[join_group], @pipe.actions
+    assert_equal group.group_call_ref, @pipe.initial["id"]
+    assert_equal group.id, @pipe.initial["chat"]
+    assert_empty @devices.inputs
+  end
+
   def test_group_join_only_accepts_the_offer_for_the_exact_whatsapp_group
     now = Time.now.to_i
     group = @chat.with(id: "12345@g.us", title: "Klub", group: true)
@@ -874,6 +888,35 @@ class CallTest
     yield
   ensure
     CallAudio.define_singleton_method(:available?, original)
+  end
+
+  def test_expired_or_replaced_room_does_not_turn_join_into_dial
+    with_voice_support do
+      group = handoff_chat("whatsapp", group: true, voice_codec: "pcm48", group_dial: true, group_ref: "a" * 32)
+      screen = ThreadView.new(@hub, @view, group)
+      menu = TestMenu.new
+      screen.send(:call_menu, menu, group)
+      alerts = []
+      screen.define_singleton_method(:alert) { |text| alerts << text }
+      screen.define_singleton_method(:with_call_view) { raise "stale group call" }
+      [nil, "b" * 32].each do |replacement|
+        @hub.inbox.chats[group.key] = group.with(group_call_ref: replacement)
+        menu.choose(/Dołącz/)
+        assert_equal "Nie można już dołączyć do tej rozmowy grupowej.", alerts.last
+      end
+      assert_equal 2, alerts.size
+      assert_empty @pipe.requests
+    end
+  end
+
+  def test_whatsapp_join_menu_requires_the_current_room
+    with_voice_support do
+      group = handoff_chat("whatsapp", group: true, voice_codec: "pcm48", group_dial: true, group_ref: "a" * 32)
+      assert_equal "a" * 32, group.group_call_ref
+      assert_equal "Dołącz do trwającej rozmowy grupowej w WhatsAppie", @view.live_call_options(group)[:audio_call]
+      assert_empty @view.live_call_options(group.with(group_call_ref: "b" * 32))
+      assert_empty @view.live_call_options(group.with(group_call_ref: nil))
+    end
   end
 
   def test_group_menu_requires_whatsapp_group_dial_and_current_identity

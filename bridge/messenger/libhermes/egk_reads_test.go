@@ -16,6 +16,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func (c *Core) readThrough(ctx context.Context, id, mid string, whole bool, publish func(context.Context, *threadRow, readPlan) error) (int, error) {
+	n, _, err := c.readDetailed(ctx, c.selfID(), id, mid, whole, publish)
+	return n, err
+}
+
 func putReadMessage(t *testing.T, c *Core, id, sender string, ts int64) {
 	t.Helper()
 	thread := c.store.GetThread("20")
@@ -72,7 +77,7 @@ func TestEGKRetractionAsWholeChatReadBoundary(t *testing.T) {
 	putReadMessage(t, c, "earlier", "20", 11000)
 	putReadMessage(t, c, "last", "20", 12000)
 	c.store.UnsendMessage("last")
-	if _, err := c.Visit(t.Context(), "20", "last"); !errors.Is(err, ErrAccount) {
+	if _, _, err := c.ReadWithReason(t.Context(), c.Owner(), "20", "last", false); !errors.Is(err, ErrAccount) {
 		t.Fatal("retraction triggered a read on focus")
 	}
 	sent := false
@@ -119,7 +124,7 @@ func TestEGKReadThroughOwnLastAndEarlierPages(t *testing.T) {
 		t.Fatalf("own message must delimit an incoming prefix: %d %v %+v", n, err, plan)
 	}
 	putReadMessage(t, c, "another", "10", 13000)
-	if n, err := c.Visit(t.Context(), "20", "another"); err != nil || n != 0 {
+	if n, _, err := c.ReadWithReason(t.Context(), c.Owner(), "20", "another", false); err != nil || n != 0 {
 		t.Fatal("own message without earlier unread attempted a receipt")
 	}
 }
@@ -397,7 +402,7 @@ func TestEGKReadSelfUsesMessageTime(t *testing.T) {
 func TestEGKMarkReadKeepsAnExistingWatermark(t *testing.T) {
 	c := rowFixture(t)
 	c.store.SetThreadLastRead("20", 10000)
-	if n, err := c.MarkRead(t.Context(), "20", "two"); err != nil || n != 0 {
+	if n, _, err := c.ReadWithReason(t.Context(), c.Owner(), "20", "two", true); err != nil || n != 0 {
 		t.Fatalf("repeated Ctrl+W made a read message unread: %d %v", n, err)
 	}
 }

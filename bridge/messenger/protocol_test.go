@@ -237,7 +237,9 @@ func TestAttachmentTransfers(t *testing.T) {
 	const document = `{"op":"document","account":"123","chat":"456","name":"video.mp4"`
 	const forward = `{"op":"forward","account":"123","chat":"456","id":"abc","target":"789","text":"","forward_token":"0123456789abcdef0123456789abcdef","e2ee":true`
 	const field = `,"transfer":"` + id + `"`
-	for _, line := range []string{media + field + "}", media + `,"attachment_token":"part"` + field + "}", document + field + "}", forward + field + "}"} {
+	const voice = `{"op":"send_voice","account":"123","chat":"456"`
+	for _, line := range []string{media + field + "}", media + `,"attachment_token":"part"` + field + "}", document + field + "}", forward + field + "}",
+		voice + field + "}", voice + `,"media_kind":"audio"` + field + "}"} {
 		if q, ok := parse([]byte(line)); !ok || !q.fileTransfer || string(q.raw) != line {
 			t.Fatal("transfer was not routed")
 		}

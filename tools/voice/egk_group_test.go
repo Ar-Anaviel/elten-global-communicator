@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/purpshell/meowcaller/signaling"
 	"go.mau.fi/whatsmeow"
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/store"
@@ -20,6 +21,50 @@ func egkGroupInvite() *events.CallOffer {
 		Content: []waBinary.Node{{Tag: "user", Attrs: waBinary.Attrs{"state": "connected", "jid": peer}}}}
 	return &events.CallOffer{BasicCallMeta: types.BasicCallMeta{CallID: "SESSION", From: peer, CallCreator: peer, GroupJID: group, Timestamp: time.Now()},
 		Data: &waBinary.Node{Tag: "offer", Attrs: waBinary.Attrs{"call-id": "SESSION", "call-creator": peer, "joinable": "1"}, Content: []waBinary.Node{info}}}
+}
+
+func TestEGKGroupJoinUsesOnlyRoomControl(t *testing.T) {
+	self := types.NewJID("100", types.HiddenUserServer)
+	peer := types.NewJID("200", types.HiddenUserServer)
+	wa := whatsmeow.NewClient(&store.Device{LID: self}, waLog.Noop)
+	defer wa.RemoveEventHandlers()
+	c, err := NewVoiceClient(wa, func(*events.CallOffer) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	c.eng.sendCallNode = func(_ context.Context, n waBinary.Node) error {
+		if n.Tag != "call" || n.Attrs["to"] != types.NewJID("LIVE", "call") || len(n.GetChildren()) != 1 {
+			t.Fatal("sent outside room")
+		}
+		sent = append(sent, n.GetChildren()[0].Tag)
+		return nil
+	}
+	room := &signaling.GroupCallUpdate{CallID: "LIVE", CallCreator: peer, GroupJID: types.NewJID("111", types.GroupServer),
+		Media: "audio", TransactionID: 2, ConnectedLimit: 32, Participants: []signaling.GroupCallParticipant{
+			{JID: peer, State: "connected"}, {JID: self, State: "invited"},
+		}}
+	if c.PrepareVoiceRoom(room) != nil || len(sent) != 0 {
+		t.Fatal("missing permission")
+	}
+	room.Joinable = true
+	call := c.PrepareVoiceRoom(room)
+	defer c.ForgetVoice(room.CallID)
+	if call == nil || c.PrepareVoiceRoom(room) != nil || len(sent) != 1 || sent[0] != "preaccept" {
+		t.Fatal("missing or duplicate preaccept")
+	}
+	if call.Answer() != nil || len(sent) != 2 || sent[1] != "accept" || call.State() != CallPhaseConnecting ||
+		c.eng.lookup(room.CallID).started {
+		t.Fatal("expected room accept and no media until server confirmation")
+	}
+	c.ForgetVoice(room.CallID)
+	call = c.PrepareVoiceRoom(room)
+	room.TransactionID++
+	room.Joinable = false
+	if call == nil || !c.eng.applyGroupUpdate(groupCallUpdateFromSignaling(*room)) || call.Answer() == nil ||
+		len(sent) != 3 || sent[2] != "preaccept" {
+		t.Fatal("accepted after the server replaced the room selection")
+	}
 }
 
 func TestEGKGroupDialAcceptsOnlyMatchingRoomAck(t *testing.T) {

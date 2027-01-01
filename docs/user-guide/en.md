@@ -49,9 +49,25 @@ Keeping a message selected for more than three seconds in the active conversatio
 
 To show unread conversations on Elten's home screen, enable the widget in **Settings → General** and choose to hide it when there are no unread conversations.
 
+## Schedule a message
+
+Type a text message without quoting another message. Open the context menu of the edit box or message list and choose **Schedule message**. Select a date and time on this computer. Elten must be running, with the original account connected by the same route. If more than two minutes pass after the scheduled time, EGK leaves the message unsent. Open **Scheduled messages** in the main menu to review, remove or reschedule entries. If delivery is unconfirmed, check the conversation before rescheduling.
+
+For private chats connected directly to WhatsApp or Telegram, choose **When the contact is online** or set a one-off online alert. The action may happen immediately if the contact is already online. Privacy settings may prevent detection. While waiting, WhatsApp may show you as online and share your profile name and delivery receipts. Remove the entry to stop waiting.
+
+The local schedule is encrypted separately for each Elten profile. The key is in the same data directory. Protect backups of this directory as you would your account data. The schedule holds up to 100 entries with presence checks for up to 16 contacts at once.
+
+## WhatsApp groups
+
+With a direct connection, create a group with one other person and use **Group members and settings** to add more people. Group names can have up to 25 characters. Creation requires space in the local list of 200 conversations. Select a member to mention them or manage their role if you have permission. In WhatsApp notification settings you can allow notifications for a verified mention in the latest message of a muted group.
+
+When WhatsApp confirms that a current group call is joinable and your invitation is still valid, choose **Join the ongoing group call in WhatsApp**. This experimental option joins without calling everyone again. If the call changes while the menu is open, reopen the menu.
+
 ## Voice messages, files and calls
 
 These instructions apply to direct connections.
+
+With read receipts enabled, starting playback of a received WhatsApp voice message sends a playback receipt. In WhatsApp settings you can also enable typing and voice recording indicators. EGK no longer stops recording, importing or transcribing audio at 15 minutes. Larger audio files require temporary storage. Local transcription processes long recordings in sections. The messaging service may limit the size or duration of files you can send.
 
 - **Space** plays or pauses a voice message, audio file or video soundtrack. On a video sent as a document, only saving is available. Tab to the attachments and press Enter on a file for its options.
 - **Settings → General** controls automatic voice playback for all three services. With **When no transcript is available**, a Telegram caption still allows playback. EGK tells Telegram you have listened once playback starts to progress.

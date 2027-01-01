@@ -10,12 +10,14 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"egc.local/sessionvault/transfer"
 	"go.mau.fi/whatsmeow/types"
 )
 
 const (
 	maxHistoryBytes = 16 << 20
 	maxHistoryLocks = 65536
+	cachedMessages  = 5 * pageSize
 )
 
 var errHistoryData = errors.New("invalid history cache")
@@ -82,12 +84,10 @@ func (c *historyChat) mayKeepFile(m *historyMessage) bool {
 		!c.SharingLimited && !c.PrivateHistory && !m.Forward.Restricted
 }
 
-func (image *historyImage) addDownloads(a *archive, remaining int) {
-	// Reserve the full text history first. A large file descriptor must never
-	// displace a chat or a message that would otherwise fit.
+func (image *historyImage) addDownloads(a *archive, first, remaining int) int {
 	for i := range image.Chats {
 		c := &image.Chats[i]
-		for n := len(c.Messages) - 1; n >= 0; n-- {
+		for n := first; n < len(c.Messages); n++ {
 			m := &c.Messages[n]
 			if !c.mayKeepFile(m) {
 				continue
@@ -107,6 +107,7 @@ func (image *historyImage) addDownloads(a *archive, remaining int) {
 			}
 		}
 	}
+	return remaining
 }
 
 // Enforce row limits before allocating a slice of large structs, even if a
@@ -122,7 +123,7 @@ func (rows *historyRows[T]) UnmarshalJSON(data []byte) error {
 	case historyChat:
 		limit = maxChats
 	case historyMessage:
-		limit = pageSize
+		limit = cachedMessages
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -222,11 +223,14 @@ func (a *archive) historyBytes() ([]byte, error) {
 	// Save one eligible message per chat before filling recent pages. A
 	// busy chat must not leave an older group with only its unread count.
 	scanned := make([]int, len(image.Chats))
-	for _, limit := range []int{1, pageSize} {
+	for _, limit := range []int{1, pageSize, cachedMessages} {
+		if limit == cachedMessages {
+			remaining = image.addDownloads(a, 0, remaining)
+		}
 		for i := range image.Chats {
 			c := &image.Chats[i]
 			entries := a.chats[c.ID].messages
-			for scanned[i] < min(pageSize, len(entries)) && len(c.Messages) < limit && remaining > 0 {
+			for scanned[i] < min(cachedMessages, len(entries)) && len(c.Messages) < limit && remaining > 0 {
 				scanned[i]++
 				e := entries[len(entries)-scanned[i]]
 				if !user(e.author) || historyAddress(e.author.String()) != e.author ||
@@ -256,7 +260,7 @@ func (a *archive) historyBytes() ([]byte, error) {
 				}
 				clear(row)
 				if cost > remaining {
-					scanned[i] = pageSize
+					scanned[i] = cachedMessages
 					break
 				}
 				remaining -= cost
@@ -264,10 +268,10 @@ func (a *archive) historyBytes() ([]byte, error) {
 			}
 		}
 	}
+	image.addDownloads(a, pageSize, remaining)
 	for i := range image.Chats {
 		slices.Reverse(image.Chats[i].Messages)
 	}
-	image.addDownloads(a, remaining)
 	out, err := json.Marshal(image)
 	if err != nil || len(out) > maxHistoryBytes {
 		clear(out)
@@ -328,7 +332,7 @@ func (m *historyMessage) valid() bool {
 	if media := m.Media; media != nil {
 		switch media.Kind {
 		case "voice", "audio", "video", "animation", "sticker", "photo", "document":
-			return media.Bytes < 1<<53 && media.Seconds < 1<<31 && media.Name == documentName(media.Name)
+			return media.Bytes < 1<<53 && media.Seconds <= transfer.MaxMediaSeconds && media.Name == documentName(media.Name)
 		}
 		return false
 	}

@@ -331,10 +331,13 @@ class MediaWorkflowTest < Minitest::Test
     attr_writer :tags, :encoder_choice
 
     def initialize(label, file, session:, max_bitrate:, bitrate:, time_limit:)
-      raise unless bitrate == 48 && max_bitrate >= bitrate && time_limit == 900
+      raise unless bitrate == 48 && max_bitrate >= bitrate && time_limit.zero?
       super(label)
       @path, @session = file, session
       @btn_record = Communicator::Button.new("Record")
+      @btn_pause = Communicator::Button.new("Pause")
+      @btn_stop = Communicator::Button.new("Stop")
+      @form = Struct.new(:timer).new
       @bitrate, @framesize, @application, @usevbr = bitrate, 40, 2048, 1
     end
 
@@ -366,7 +369,7 @@ class MediaWorkflowTest < Minitest::Test
       @session.path = @path
       selected = @session.clip && (@session.import || @path)
       if action == :start_recording
-        @recorder = Object.new
+        @recorder = Struct.new(:paused).new(false)
         @btn_record.trigger(:press)
         @recorder = nil
         @source = selected
@@ -395,6 +398,64 @@ class MediaWorkflowTest < Minitest::Test
       ensure
         EltenAPI::Controls.send(:remove_const, :OpusRecordButton)
         EltenAPI::Controls.const_set(:OpusRecordButton, original)
+      end
+    end
+  end
+
+  def test_recording_presence_tracks_the_microphone_only_and_stops_on_abnormal_exit
+    @hub.configure(%w[messenger whatsapp], false, false, wa_typing: true)
+    clock = 0.0
+    @screen.define_singleton_method(:now) { clock }
+    recording_session do
+      in_thread do |_form, _list, _editor, voice|
+        signals = proc { @pipe.requests.select { |r| r["op"] == "recording" }.map { |r| r["value"] } }
+        voice.press
+        assert_empty signals.call
+        voice.define_singleton_method(:show) do
+          @form.timer.call
+          @recorder = Struct.new(:paused).new(false)
+          @btn_record.press
+          @form.timer.call
+          clock += 4
+          @form.timer.call
+          @recorder.paused = true
+          @btn_pause.press
+          clock += 5
+          @form.timer.call
+          @recorder.paused = false
+          @btn_pause.press
+          @recorder = nil
+          @btn_stop.press
+          @form.timer.call
+        end
+        voice.press
+        assert_equal [true, true, false, true, false], signals.call
+        voice.define_singleton_method(:show) do
+          @recorder = Struct.new(:paused).new(false)
+          @btn_record.press
+          raise IOError
+        end
+        voice.press
+        assert_equal [true, true, false, true, false, true, false], signals.call
+        refute @pipe.requests.any? { |request| request["op"] == "typing" }
+      end
+    end
+  end
+
+  def test_import_and_review_do_not_announce_recording
+    @hub.configure(%w[messenger whatsapp], false, false, wa_typing: true)
+    @screen.define_singleton_method(:confirm) { |_| true }
+    Dir.mktmpdir do |dir|
+      recording_session do |session|
+        session.clip = clip
+        session.import = File.join(dir, "track.ogg")
+        File.binwrite(session.import, session.clip)
+        in_thread do |_form, _list, _editor, voice|
+          voice.press
+          voice.press
+          assert_equal [:show, :show], session.calls
+          refute @pipe.requests.any? { |request| %w[typing recording].include?(request["op"]) }
+        end
       end
     end
   end
@@ -914,8 +975,11 @@ class MediaWorkflowTest < Minitest::Test
     assert_equal 1, VoiceNote.from_recording(clip(48_000)).seconds
     assert_equal 2, VoiceNote.from_recording(clip(48_001)).seconds
     assert_equal 900, VoiceNote.from_recording(clip(900 * 48_000)).seconds
-    { recording_empty: [nil, "", opus_header, clip(0)], recording_format: ["xyz", clip.chop, clip + "xxx"],
-      recording_large: ["A" * (Document::MAX_BYTES + 1)], recording_long: [clip(900 * 48_000 + 1)] }.each do |reason, inputs|
+    assert_equal 901, VoiceNote.from_recording(clip(900 * 48_000 + 1)).seconds
+    assert_equal 900, VoiceNote.from_recording(clip(900 * 48_000 + 1), kind: :audio).seconds
+    assert_equal MediaInfo::MAX_SECONDS, VoiceNote.from_recording(clip(MediaInfo::MAX_SECONDS * 48_000)).seconds
+    { recording_empty: [nil, "", opus_header, clip(0)], recording_format: ["xyz", clip.chop, clip + "xxx",
+      "A" * (Document::MAX_BYTES + 1), clip(MediaInfo::MAX_SECONDS * 48_000 + 1)] }.each do |reason, inputs|
       inputs.each do |data|
         assert_equal reason, assert_raises(Failure) { VoiceNote.from_recording(data) }.reason
       end

@@ -1393,6 +1393,20 @@ class TelegramTest < Minitest::Test
     assert_empty @api.methods_called.grep(/\A(send|view|toggle|set)/)
   end
 
+  def test_online_scheduling_requires_fresh_explicit_contact_presence
+    current = chat
+    user = @api.users.fetch(2)
+    refute @client.contact_online?(current, @token)
+    user["status"] = { "@type" => "userStatusRecently" }
+    refute @client.contact_online?(current, @token)
+    user["status"] = { "@type" => "userStatusOnline", "expires" => Time.now.to_i - 1 }
+    refute @client.contact_online?(current, @token)
+    user["status"]["expires"] = Time.now.to_i + 60
+    assert @client.contact_online?(current, @token)
+    refute @client.presence_available?(current.with(group: true))
+    refute @client.presence_available?(current.with(id: @client.account.id))
+  end
+
   def test_typing_is_scoped_to_chat_and_account
     current = chat
     @api.recipient = current.id

@@ -274,7 +274,7 @@ class MediaReplayTest < Minitest::Test
       @requests << request
       key = request["attachment_token"]
       bytes = bodies.fetch(key || message.fetch("media_token"))
-      next { "id" => "recent", "data" => [bytes].pack("m0") } if message["voice"]
+      next { "id" => "recent", "data" => [bytes].pack("m0") } if message["voice"] && !request["transfer"]
       transfer = request.fetch("transfer")
       raise "Invalid transfer" unless transfer.match?(/\A[0-9a-f]{32}\z/)
       path = File.join(Dir.tmpdir, "egk-transfer-#{transfer}", "payload")

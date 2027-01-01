@@ -24,6 +24,10 @@ func unambiguousDelete(raw []byte, op string) bool {
 	if op == "delete_scopes" {
 		delete(want, "scope")
 	}
+	return exactFields(d, want)
+}
+
+func exactFields(d *json.Decoder, want map[string]bool) bool {
 	if t, err := d.Token(); err != nil || t != json.Delim('{') {
 		return false
 	}
@@ -35,7 +39,9 @@ func unambiguousDelete(raw []byte, op string) bool {
 		}
 		delete(want, field)
 		val, err := d.Token()
-		if _, ok := val.(string); !ok || err != nil {
+		_, text := val.(string)
+		_, flag := val.(bool)
+		if err != nil || field == "value" && !flag || field != "value" && !text {
 			return false
 		}
 	}

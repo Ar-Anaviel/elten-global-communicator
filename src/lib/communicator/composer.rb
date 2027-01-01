@@ -1,6 +1,7 @@
 module Communicator
   class Composer < EditBox
     include ComposerEdits
+    attr_writer :message_options
 
     def initialize(header = "", text: "", **options)
       super
@@ -9,6 +10,7 @@ module Communicator
         self.index = self.check = text_len
       end
       bind_context do |menu|
+        @message_options&.call(menu)
         next if flags.anybits?(EditBox::Flags::ReadOnly)
         menu.submenu(Language.text("Insert emoji")) do |items|
           emoji_names.each do |emoji, name|

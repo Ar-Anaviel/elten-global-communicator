@@ -3,7 +3,7 @@ class WhatsAppTest < Minitest::Test
 
   class Pipe
     attr_reader :requests, :pair_number
-    attr_accessor :reaction_events
+    attr_accessor :reaction_events, :can_observe
     attr_accessor :summary, :messages, :closed, :state, :account, :preview, :unread
 
     def initialize
@@ -12,6 +12,7 @@ class WhatsAppTest < Minitest::Test
       @account = "trial-account"
       @preview = "m1"
       @unread = 1
+      @can_observe = true
     end
 
     def call(data, token, **)
@@ -28,9 +29,14 @@ class WhatsAppTest < Minitest::Test
       when "snapshot"
         events, @reaction_events = @reaction_events, []
         { "account" => account, "items" => [{ "id" => "test-thread", "title" => "Próba", "unread" => unread,
-          "preview" => preview, "time" => 1720000000 }.merge(summary || {})], "reaction_events" => events }
+          "preview" => preview, "time" => 1720000000, "can_observe" => can_observe }.merge(summary || {})], "reaction_events" => events }
       when "history" then { "items" => messages || [message] }
-      when "typing" then {}
+      when "typing", "recording" then {}
+      when "presence" then { "ok" => true, "online" => data.fetch("value") }
+      when "schedule_target"
+        { "ok" => true, "account" => account, "chat" => "test-thread", "group" => false, "title" => "Próba",
+          "can_observe" => can_observe }
+      when "played" then { "sent" => true }
       when "react", "edit" then { "id" => data.fetch("id") }
       when "info" then { "message" => messages ? messages.fetch(0) : message, "readers" => [{ "name" => "Ala", "time" => 1720000020 }] }
       when "read_message", "read_empty"
@@ -67,6 +73,98 @@ class WhatsAppTest < Minitest::Test
     @hub.configure(["whatsapp"], false, true)
     @pipe = Pipe.new
     @client = WhatsApp.new(@pipe, @hub.diagnostics)
+  end
+
+  def test_contact_presence_and_scheduled_target_use_the_right_account
+    chat = connect
+    token = EltenAPI::Tasks::CancellationToken.new
+    @client.verify_schedule_target(chat, token)
+    assert_raises(Failure) { @client.verify_schedule_target(chat.with(title: "Renamed"), token) }
+    assert @client.contact_online?(chat, token)
+    assert_equal chat.account.id, @pipe.requests.last["account"]
+    refute @client.contact_online?(chat, token, stop: true)
+    @pipe.summary = { "self_chat" => true }
+    @client.snapshot(["whatsapp"], 40, token)
+    refute @client.presence_available?(chat)
+    assert_raises(Failure) { @client.contact_online?(chat, token) }
+  end
+
+  def test_online_menu_requires_positive_support_for_this_chat
+    @pipe.can_observe = false
+    chat = connect
+    thread = Object.new.extend(ThreadSchedule)
+    thread.instance_variable_set(:@hub, @hub)
+    thread.instance_variable_set(:@edit, Object.new)
+    labels = []
+    menu = Object.new
+    menu.define_singleton_method(:option) { |label| labels << label }
+    watch = Language.text("Notify me when this contact is online")
+    [false, nil, "true", true, false].each do |available|
+      @pipe.can_observe = available
+      @client.snapshot(["whatsapp"], 40, EltenAPI::Tasks::CancellationToken.new)
+      labels.clear
+      thread.send(:schedule_options, menu, chat)
+      assert_equal available == true, labels.include?(watch)
+      assert_includes labels, Language.text("Schedule message")
+    end
+    assert_equal :unsupported, assert_raises(Failure) { @hub.schedule_message(chat, nil, nil) }.reason
+    refute @pipe.requests.any? { |r| %w[presence schedule_target].include?(r["op"]) }
+  end
+
+  def with_restored_watch(text)
+    Dir.mktmpdir do |dir|
+      @host.define_singleton_method(:data_path) { |name| File.join(dir, name) }
+      original = @hub.schedule_message(connect, text, nil)
+      @hub.disconnect
+      @hub = @host.hub = Hub.new(@host)
+      @pipe = Pipe.new
+      @pipe.summary = { "id" => "other", "title" => "Inna rozmowa" }
+      @client = WhatsApp.new(@pipe, @hub.diagnostics)
+      connect
+      refute @hub.inbox.chats.key?(original.key)
+      previous = @hub.schedules.fetch(0)
+      assert_equal original, previous
+      yield previous, @hub.scheduled_chat(previous)
+    ensure
+      @hub.disconnect
+    end
+  end
+
+  def tick_watch(count)
+    count.times do
+      @hub.instance_variable_set(:@next_schedule_check, nil)
+      @hub.send(:tick_schedule)
+    end
+  end
+
+  def test_restored_alert_without_rescheduling_works_beyond_first_page
+    with_restored_watch(nil) do |item, _chat|
+      tick_watch(3)
+      assert_empty @hub.schedules
+      checks = @pipe.requests.select { |r| r["op"] == "presence" }
+      assert_equal [true, false], checks.map { |r| r["value"] }
+      refute @pipe.requests.any? { |r| r["op"] == "send" }
+      assert_equal [item.key.last], checks.map { |r| r["chat"] }.uniq
+    end
+  end
+
+  def test_restored_online_watch_outside_current_page_rechecks_the_target
+    with_restored_watch("Później") do |previous, chat|
+      refute @hub.online_option?(chat)
+      @pipe.can_observe = false
+      refute @hub.online_option?(chat, previous: previous)
+      assert_raises(Failure) { @hub.schedule_message(chat, previous.text, nil, previous: previous) }
+      @pipe.can_observe = true
+      assert @hub.online_option?(chat, previous: previous)
+      @hub.schedule_message(chat, previous.text, nil, previous: previous)
+      refute @pipe.requests.any? { |r| r["op"] == "presence" }
+      tick_watch(4)
+      assert_empty @hub.schedules
+      checks = @pipe.requests.select { |r| %w[presence send].include?(r["op"]) }
+      assert_equal %w[presence send presence], checks.map { |r| r["op"] }
+      assert_equal [true, nil, false], checks.map { |r| r["value"] }
+      assert_equal [previous.key.last], checks.map { |r| r["chat"] }.uniq
+    end
   end
 
   def connect
@@ -653,6 +751,50 @@ class WhatsAppTest < Minitest::Test
     assert_match(/result=ok point=typing_state .*phase=execute cancelled=false/, trace)
     assert_match(/result=ok point=typing_state .*phase=execute cancelled=true/, trace)
     refute_match(/Draft not for transmission|Still typing/, trace)
+  end
+
+  def test_whatsapp_recording_uses_typing_consent_and_the_active_account_only
+    chat = connect
+    @hub.active = chat.key
+    refute @hub.typing(chat, recording: true)
+    @hub.configure(["whatsapp"], false, false, wa_typing: true)
+    refute @hub.typing(chat.with(readonly: true), recording: true)
+    refute @hub.typing(chat.with(account: Account.new("whatsapp", "other", "Other")), recording: true)
+    refute @pipe.requests.any? { |request| request["op"] == "recording" }
+    assert @hub.typing(chat, recording: true)
+    assert @hub.typing(chat, recording: true, cancel: true)
+    assert_equal [true, false].map { |value| { "op" => "recording", "account" => chat.account.id, "chat" => chat.id, "value" => value } },
+      @pipe.requests.last(2)
+    @hub.active = nil
+    refute @hub.typing(chat, recording: true)
+  end
+
+  def test_incoming_recording_is_distinct_from_typing_and_uses_the_same_notice_preferences
+    chat = connect
+    @hub.configure(["whatsapp"], false, ["whatsapp"])
+    @hub.active = chat.key
+    screen = ThreadView.new(@hub, View.new(@host), chat)
+    notices = []
+    screen.define_singleton_method(:notify) { |text| notices << text }
+    update = proc do |typing, recording|
+      @pipe.summary = { "typing" => typing, "recording" => recording }
+      @client.snapshot(["whatsapp"], 10, EltenAPI::Tasks::CancellationToken.new, active: chat.key)
+      screen.send(:check_typing)
+    end
+    update.call(true, false)
+    update.call(false, true)
+    update.call(false, true)
+    refute @hub.typing?(chat)
+    assert @hub.recording_voice?(chat)
+    refute @hub.recording_voice?(chat.with(id: "other"))
+    update.call(false, false)
+    refute @hub.recording_voice?(chat)
+    update.call(false, true)
+    assert_equal [Language.text("Someone is typing.")] + [Language.text("Someone is recording a voice message.")] * 2, notices
+    @hub.configure(["whatsapp"], false, ["whatsapp"], thread_updates: "messages")
+    update.call(false, false)
+    update.call(false, true)
+    assert_equal 3, notices.size
   end
 
   def test_typing_checkbox_is_independent_of_notifications

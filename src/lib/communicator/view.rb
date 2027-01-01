@@ -39,6 +39,7 @@ module Communicator
           inbox: Language.text("Inbox"),
           filtered_inbox: Language.text("Filter conversations"),
           calls: Language.text("Calls"),
+          scheduled: Language.text("Scheduled messages"),
           settings: Language.text("Settings"),
           about: Language.text("About"),
           history: Language.text("Change log")
@@ -99,6 +100,8 @@ module Communicator
           Language.text("Start a voice chat without end-to-end encryption")
         elsif chat.group && telegram?(chat)
           Language.text("Join a voice chat without end-to-end encryption")
+        elsif chat.group && whatsapp?(chat) && chat.group_call_ref
+          Language.text("Join the ongoing group call in WhatsApp")
         elsif chat.group
           Language.text("Call the entire group in EGK")
         else
@@ -133,6 +136,11 @@ module Communicator
       when :voice_call then Language.text("Could not establish a voice call in EGK.")
       when :mention_edit then Language.text("Keep the mentions unchanged and in their original order. If any names have changed, refresh the conversation.")
       when :group_unavailable then Language.text("Could not call the entire group. Check the group membership and the limit of 32 participants.")
+      when :join_unavailable then Language.text("This group call is no longer available to join.")
+      when :group_changed then Language.text("The group call has changed. Open the menu again to check the available actions.")
+      when :schedule_storage then Language.text("Could not read or save scheduled messages on this computer.")
+      when :schedule_full then Language.text("The schedule is full. Remove an entry before adding another.")
+      when :schedule_time then Language.text("Select a valid date and time in the future.")
       when :ms_group_unavailable then Language.text("Could not verify the members of the Messenger group. The group must have between 3 and 8 members.")
       when :voice_encryption then Language.text("Messenger. Could not verify voice call encryption. The call has been disconnected.")
       when :call_denied then Language.text("This person does not accept Telegram calls.")
@@ -142,8 +150,6 @@ module Communicator
       when :recording_read then Language.text("Could not read the recording.")
       when :recording_encode then Language.text("Could not encode the recording.")
       when :recording_format then Language.text("Invalid recording format.")
-      when :recording_large then Language.text("The recording exceeds 6 MiB.")
-      when :recording_long then Language.text("The recording exceeds 15 minutes.")
       when :media_host then Language.text("Unsupported file server address.")
       when :media_network then Language.text("The file server is unavailable. Try again.")
       when :media_response then Language.text("Could not verify the file or the server response.")
@@ -200,6 +206,11 @@ module Communicator
       when :format then Language.text("The messaging service sent invalid data.")
       when :message_too_long then Language.text("The message is too long.")
       when :unavailable then Language.text("No local account or conversation is available.")
+      when :ms_read_changed then Language.text("The Messenger conversation or the selected message has changed. Refresh the conversation and try again.")
+      when :ms_read_activity then Language.text("Messenger reports newer activity than the last available message. Open the conversation and mark the last visible message as read.")
+      when :ms_read_sender then Language.text("EGK could not verify the sender for this Messenger read receipt. Refresh the conversation and try again.")
+      when :ms_read_system then Language.text("The last entry is a Messenger system event. Mark the last message as read inside the conversation.")
+      when :ms_read_failed then Language.text("EGK could not confirm the read status in Messenger. Refresh the conversation before trying again.")
       when :hidden_storage then Language.text("Could not save the change to the list of hidden conversations. Try again.")
       when :hidden_chat then Language.text("This conversation is hidden. In the inbox menu, choose “Hidden conversations”, select this conversation and press %{modifier}+H.") % Communicator.shortcut_keys
       when :readonly then Language.text("This conversation is read-only.")
@@ -211,7 +222,7 @@ module Communicator
 
     # A navigation event ends at the hand-off. A form can run its own timer
     # and handle many unrelated actions before returning to this call.
-    NAVIGATION = %i[home inbox filtered_inbox calls settings about history diagnostics connect_telegram
+    NAVIGATION = %i[home inbox filtered_inbox calls scheduled settings about history diagnostics connect_telegram
       telegram_voice connect_messenger restore_messenger_history pair_whatsapp report clear connect
       new_chat organise shortcuts wa_history_help hidden_chats].freeze
     DIAGNOSTIC_MODULES = { environment: "beeper", probe: "beeper", bridge_test: "whatsapp",
@@ -267,6 +278,7 @@ module Communicator
         applied = @hub.ready? && @hub.diagnostics.action(:filter, surface: :home, trigger: :select) { |choice| filter(choice) }
         InboxView.new(self, @host).run if applied
       when :calls then CallView.new(self, @hub).run
+      when :scheduled then ScheduleView.new(@hub).manage
       when :settings then ModuleSettings.new(@host, self).run
       when :about then About.new(@host).run
       when :history then @hub.release_history.run
@@ -381,6 +393,8 @@ module Communicator
         case command.action
         when :hidden_chats
           navigation = proc { show_hidden_chats(chat.account.network) }
+        when :group_members
+          navigation = proc { WhatsAppGroupView.new(@hub, self).manage(chat) }
         when :audio_call, :call_handoff
           navigation = proc { start_call(chat, command.action) }
         when :calls

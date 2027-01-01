@@ -63,8 +63,14 @@ func TestDocumentWireLimits(t *testing.T) {
 		t.Fatal("lost frame")
 	}
 	for i, want := range []string{"offline", "format", "format", "offline", "protocol"} {
-		if !strings.Contains(lines[i], want) || len(lines[i]) > 128 {
+		if !strings.Contains(lines[i], want) || len(lines[i]) > 128 && want != "protocol" {
 			t.Fatal("invalid reply", i)
+		}
+		if want == "protocol" {
+			hello, err := json.Marshal(srv.execute(request{Op: "hello"}))
+			if err != nil || lines[i] != string(hello) {
+				t.Fatal("unexpected handshake after oversized frame")
+			}
 		}
 	}
 }

@@ -2,7 +2,7 @@
 
 Elten Global Communicator (EGK) brings WhatsApp, Telegram and Messenger into Elten. Use the same keyboard commands to read conversations, send messages and play recordings across services. You can also keep an eye on unread conversations from Elten’s home screen.
 
-**Public beta · 0.6.60** · [What changed](CHANGELOG.md) · [English user guide](docs/user-guide/en.md) · [Instrukcja po polsku](docs/user-guide/pl.md)
+**Public beta · 0.6.61** · [What changed](CHANGELOG.md) · [English user guide](docs/user-guide/en.md) · [Instrukcja po polsku](docs/user-guide/pl.md)
 
 ## Install and connect
 

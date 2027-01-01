@@ -54,7 +54,31 @@ class TelegramTest
     assert_equal 47, @api.requests.find { |q| q["@type"] == "downloadFile" }["limit"]
   end
 
-  def test_voice_protection_and_limit
+  def test_large_voice_reads_bounded_parts_before_playback_and_checks_access
+    voice_fixture
+    @api.binary += "x" * Document::MAX_BYTES
+    @api.file["size"] = @api.binary.bytesize
+    item = @client.history(chat, nil, @token).items.last
+    assert_equal 5, item.voice_seconds
+    data = @client.voice(chat, item, @token)
+    assert_instance_of AttachmentTransfer, data
+    assert_equal @api.binary, data.read(&:read)
+    parts = @api.requests.select { |r| r["@type"] == "readFilePart" }
+    assert_operator parts.size, :>, 1
+    assert_operator parts.map { |r| r["count"] }.max, :<=, AttachmentTransfer::CHUNK
+    assert_empty @api.encoded_part
+    assert_equal "deleteFile", @api.methods_called.last
+    refute_includes @api.methods_called, "openMessageContent"
+    @client.voice_played(chat, item, @token)
+    assert_equal "openMessageContent", @api.methods_called.last
+    @api.binary.setbyte(0, 0)
+    assert_equal :format, assert_raises(Failure) { @client.voice(chat, item, @token) }.reason
+    assert_raises(Failure) { @client.voice_played(chat, item, @token) }
+  ensure
+    data&.close
+  end
+
+  def test_voice_protection_and_changed_size
     note = voice_fixture
     @api.file["size"] = 6 * 1024 * 1024 + 1
     assert_raises(Failure) { @client.voice(chat, note, @token) }

@@ -32,7 +32,7 @@ func withConnection(ctx context.Context, c inboxConnection, q *inboxCommand, arr
 		return endedConnection(c)
 	}
 	if (q.Op != "snapshot" || q.Account != "" || q.Chat != "") && (q.Account == "" || q.Account != c.Owner()) {
-		return failure("unavailable")
+		return q.unavailable("account_changed")
 	}
 	if ctx.Err() != nil {
 		return failure("timeout")
@@ -53,7 +53,7 @@ func withConnection(ctx context.Context, c inboxConnection, q *inboxCommand, arr
 		chat = q.Target
 	case "start_chat":
 		chat = "" // Creating a direct thread needs both transports.
-	case "info", "call_thread":
+	case "info", "call_thread", "schedule_target":
 		// Local identity checks do not need a socket or a storage checkpoint.
 		return dispatch()
 	default:

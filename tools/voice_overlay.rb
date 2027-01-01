@@ -51,7 +51,7 @@ module VoiceOverlay
     edit(code, %r{^// installCallAckHook injects.*?(?=^// ---- whatsmeow glue)}m)
     edit(code, %r{^// install wires.*?(?=^func \(e \*engine\) sendReaction)}m)
     edit(code, "\trawCallHookErr  error\n", "\trawCallHookErr  error\n\tvoiceGroupHook bool\n")
-    edit(code, "\tacceptPending bool\n", "\tacceptPending bool\n\tvoiceAnswering, voiceAnswered, voiceRelaySent, voiceIncompatible, voiceClosing bool\n\tvoiceDevices []types.JID\n\tvoiceGroup types.JID\n\tvoiceOfferID string\n\tvoiceTargets []types.JID\n")
+    edit(code, "\tacceptPending bool\n", "\tacceptPending bool\n\tvoiceAnswering, voiceAnswered, voiceRelaySent, voiceIncompatible, voiceClosing bool\n\tvoiceDevices []types.JID\n\tvoiceGroup types.JID\n\tvoiceOfferID string\n\tvoiceTargets []types.JID\n\tvoiceRoomRevision uint32\n")
     edit(code, "\tm.from = peerLID\n", "\tm.from = peerLID\n\tm.voiceDevices = append([]types.JID(nil), devices...)\n")
     # A phone (device 0) may win over the relay's preliminary desktop
     # choice. Once accepted, late relay snapshots must not undo the choice.
@@ -61,15 +61,8 @@ module VoiceOverlay
     edit(code, /\t\t\te\.c\.log\.Warn\(\).*Msg\("failed to rekey media to answering device"\)\n/, "\t\t\te.finishCall(ev.CallID, \"failed\")\n\t\t\treturn\n")
     edit(code, %r{^// answer accepts.*?(?=^// sendAccept sends)}m)
     edit(code, %r{^\tgroupSnapshot, isGroup, groupErr := signaling.ParseGroupInviteSnapshot\(ev.Data\).*?(?=^\t// A "call ended")}m)
-    # Only the delayed, verified group path invokes onGroupOffer. Upstream
-    # keeps a ringing entry on preaccept failure. Do not let Answer use it.
-    edit(code, "\tm.group = true\n\tm.localVideo = isVideo", "\tm.group = true\n\tm.voiceGroup = ev.GroupJID\n\tm.localVideo = isVideo")
-    edit(code, "\tif err = e.transmitCallNode(context.Background(), preaccept);",
-      "\tctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)\n\tdefer cancel()\n\tif err = e.transmitCallNode(ctx, preaccept);")
-    %w[build send].each do |action|
-      line = %Q{Msg("#{action} group preaccept failed")\n}
-      edit(code, line, line + "\t\te.finishCall(ev.CallID, \"failed\")\n")
-    end
+    # Both explicit group actions share the delayed path in egk_group.go.
+    edit(code, %r{^func \(e \*engine\) onGroupOffer\(.*?(?=^// sendPreaccept sends)}m)
     edit(code, %r{^\tgroupUpdate, isGroup, groupErr := signaling.ParseInitialGroupCallAck\(ack\).*?(?=^\tr := findRelay\(ack\))}m,
       "\tif e.voiceGroupAck(ack) { return }\n")
     edit(code, "\tif m := e.calls[callID]; m != nil {\n\t\te.applyVoipSettingsCodec(m, ack, callID)",

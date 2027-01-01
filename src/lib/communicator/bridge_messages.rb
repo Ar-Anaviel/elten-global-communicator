@@ -20,6 +20,15 @@ module Communicator
       Page.new(items, older && identifier(older))
     end
 
+    def verify_schedule_target(chat, token)
+      data = query(:schedule_target, "schedule_target", chat, token, "account" => identifier(@account.id))
+      unless data["ok"] == true && data["account"] == @account.id && data["chat"] == chat.id &&
+          contact(data["title"]) == chat.title && data["group"] == chat.group
+        raise Failure.new(:unavailable)
+      end
+      data
+    end
+
     def send_text(chat, text, token, reply_to: nil)
       raise Failure.new(:readonly) if chat.readonly
       MessageLimits.validate!(chat.account.network, text)
@@ -171,7 +180,7 @@ module Communicator
         raise Failure.new(:media_storage) unless bytes.valid?
         yield({ "transfer" => bytes.id })
       else
-        raise Failure.new(:format) unless bytes.is_a?(String)
+        raise Failure.new(:format) unless bytes.is_a?(String) && bytes.bytesize.between?(1, Document::MAX_BYTES)
         with_upload_data(bytes) { |encoded| yield({ "data" => encoded }) }
       end
     end
@@ -195,6 +204,19 @@ module Communicator
         AttachmentTransfer.receive(original, media.bytes, token, video: video) do |transfer|
           yield transfer.id, ->(result) { result }
         end
+      end
+    end
+
+    def download_voice(item, token, field)
+      if AttachmentTransfer.voice_file?(item)
+        AttachmentTransfer.receive(nil, item.attachment.bytes, token, voice: true) do |transfer|
+          yield transfer.id, ->(result) { result }
+        end
+      else
+        size = item.attachment.bytes if item.attachment.is_a?(MediaInfo)
+        yield nil, lambda { |result|
+          size ? DownloadedFile.decode_sized_bytes(result[field], size) : DownloadedFile.decode_bytes(result[field])
+        }
       end
     end
 
@@ -324,7 +346,7 @@ module Communicator
         row["unread"] == true && row["mine"] == false, row["mine"] == true ? state(row["status"]) : nil,
         MessageActionsState.new(row["can_edit"] == true, row["edited"] == true, row["can_react"] == true,
           Reactions.normalise(row["reaction"]), reaction_rows(row["reactions"])),
-        !grouped && row["voice"] == true && row["duration"].is_a?(Integer) && row["duration"].between?(0, 86_400) ? row["duration"] : nil,
+        !grouped && row["voice"] == true ? MediaInfo.voice_duration(row["duration"]) : nil,
         forwardable, row["forward_token"], media_revision, deletion_permission(row))
     end
   end

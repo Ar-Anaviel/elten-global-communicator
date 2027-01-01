@@ -139,49 +139,57 @@ func (s *session) probePhone(ctx context.Context, phone string, lookup phoneLook
 	return result
 }
 
-func (s *session) startChat(ctx context.Context, req request, blocked blockedLookup, send messageSender) response {
+func (s *session) confirmedPhone(ctx context.Context, req request, blocked blockedLookup) (*phoneTarget, response) {
 	s.mu.Lock()
 	p := s.probed
 	s.probed = nil
-	if p == nil || p.token != req.Recipient || !time.Now().Before(p.expires) {
+	if p == nil || p.token != req.Recipient || req.Account != "" && req.Account != p.account || !time.Now().Before(p.expires) {
 		s.mu.Unlock()
-		return fail("unavailable")
+		return nil, fail("unavailable")
 	}
 	_, reason := s.checkTarget(p)
 	s.mu.Unlock()
 	if reason != "" {
-		return fail(reason)
+		return nil, fail(reason)
 	}
 	list, err := blocked(ctx, "")
 	if err != nil {
-		return networkFailure(err)
+		return nil, networkFailure(err)
 	}
 	if list == nil {
-		return fail("unavailable")
+		return nil, fail("unavailable")
 	}
 	for _, row := range list.Items {
 		if row.Active && (row.LID.ToNonAD() == p.lid || row.PN.ToNonAD() == p.pn || row.LID.ToNonAD() == p.pn) {
-			return fail("denied")
+			return nil, fail("denied")
 		}
 	}
 	// IsOnWhatsApp stores the mapping before returning. If it changed after
 	// confirmation, require a fresh lookup rather than redirecting the message.
 	if s.client.Store.LIDs == nil {
-		return fail("unavailable")
+		return nil, fail("unavailable")
 	}
 	lid, err := s.client.Store.LIDs.GetLIDForPN(ctx, p.pn)
 	if err != nil || lid != p.lid {
-		return fail("unavailable")
+		return nil, fail("unavailable")
 	}
 	s.mu.Lock()
 	thread, reason := s.checkTarget(p)
 	p.original = thread
 	s.mu.Unlock()
 	if reason != "" {
-		return fail(reason)
+		return nil, fail(reason)
 	}
 	if ctx.Err() != nil || !time.Now().Before(p.expires) {
-		return fail("unavailable")
+		return nil, fail("unavailable")
+	}
+	return p, nil
+}
+
+func (s *session) startChat(ctx context.Context, req request, blocked blockedLookup, send messageSender) response {
+	p, failure := s.confirmedPhone(ctx, req, blocked)
+	if failure != nil {
+		return failure
 	}
 	result, err := send(ctx, p.lid, &waE2E.Message{Conversation: &req.Text})
 	stamp := unixTime(result.Timestamp.Unix())
@@ -190,7 +198,7 @@ func (s *session) startChat(ctx context.Context, req request, blocked blockedLoo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	thread, reason = s.checkTarget(p)
+	thread, reason := s.checkTarget(p)
 	if reason != "" {
 		return fail("uncertain")
 	}

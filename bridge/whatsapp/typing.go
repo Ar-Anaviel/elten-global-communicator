@@ -12,16 +12,25 @@ import (
 // Do not subscribe to presence or announce the user as globally available.
 type typingState struct {
 	active string
-	until  map[types.JID]time.Time
+	until  map[types.JID]typingSignal
 }
 
-func (t *typingState) any(now time.Time) bool {
-	for id, expiry := range t.until {
-		if !now.Before(expiry) {
+type typingSignal struct {
+	expires   time.Time
+	recording bool
+}
+
+func (t *typingState) current(now time.Time) (typing, recording bool) {
+	for id, signal := range t.until {
+		if !now.Before(signal.expires) {
 			delete(t.until, id)
+		} else if signal.recording {
+			recording = true
+		} else {
+			typing = true
 		}
 	}
-	return len(t.until) > 0
+	return typing, recording
 }
 
 func (t *typingState) stop(id, alt types.JID) {
@@ -49,15 +58,16 @@ func (s *session) chatPresence(event *events.ChatPresence, now time.Time) {
 		return
 	}
 	state.stop(sender, s.book.aliases[sender])
-	if event.State != types.ChatPresenceComposing || event.Media != types.ChatPresenceMediaText {
+	if event.State != types.ChatPresenceComposing ||
+		event.Media != types.ChatPresenceMediaText && event.Media != types.ChatPresenceMediaAudio {
 		return
 	}
-	state.any(now)
+	state.current(now)
 	if state.until == nil {
-		state.until = make(map[types.JID]time.Time)
+		state.until = make(map[types.JID]typingSignal)
 	}
 	if len(state.until) < 128 {
-		state.until[sender] = now.Add(6 * time.Second)
+		state.until[sender] = typingSignal{now.Add(6 * time.Second), event.Media == types.ChatPresenceMediaAudio}
 	}
 }
 
@@ -66,7 +76,8 @@ type typingSend func(context.Context, types.JID, types.ChatPresence, types.ChatP
 func (s *session) sendTyping(ctx context.Context, thread *conversation, req request, send typingSend) response {
 	s.mu.Lock()
 	if s.phase != "ready" || s.stopping.Load() || s.book.chats[req.Chat] != thread ||
-		!validChat(thread.chat) || s.book.locked[thread.chat] || s.self(thread.chat) {
+		!validChat(thread.chat) || s.book.locked[thread.chat] || s.selfChat(thread.chat) ||
+		req.Op == "recording" && (req.Account == "" || req.Account != s.account || req.Value == nil) {
 		s.mu.Unlock()
 		return fail("unavailable")
 	}
@@ -77,12 +88,15 @@ func (s *session) sendTyping(ctx context.Context, thread *conversation, req requ
 	recipient := thread.chat
 	s.mu.Unlock()
 	state := types.ChatPresenceComposing
+	media := types.ChatPresenceMediaText
 	if req.Value != nil && !*req.Value {
 		state = types.ChatPresencePaused
+	} else if req.Op == "recording" {
+		media = types.ChatPresenceMediaAudio
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := send(ctx, recipient, state, types.ChatPresenceMediaText); err != nil {
+	if err := send(ctx, recipient, state, media); err != nil {
 		return networkFailure(err)
 	}
 	return response{"ok": true}

@@ -21,7 +21,7 @@ module Communicator
     end
 
     def send_voice(chat, note, token, reply_to: nil)
-      unless note.is_a?(VoiceNote) && note.valid? && (note.kind == :audio || note.bytes.getbyte(37) == 1)
+      unless note.is_a?(VoiceNote) && note.valid? && (note.kind == :audio || note.mono?)
         raise Failure.new(:recording_format)
       end
       # TDLib maps .ogg to audio/ogg. The content type sets the voice flag.

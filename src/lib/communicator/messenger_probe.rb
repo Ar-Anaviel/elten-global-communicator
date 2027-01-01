@@ -19,6 +19,17 @@ module Communicator
 
     def failure_reply(response)
       reason = super
+      if reason == :unavailable && response.key?("read_reason")
+        return case response["read_reason"]
+        when "newer_activity" then :ms_read_activity
+        when "invalid_sender", "receipt_peer" then :ms_read_sender
+        when "system_message" then :ms_read_system
+        when "read_storage", "read_transport", "read_cancelled" then :ms_read_failed
+        when "account_changed", "thread_unavailable", "message_missing", "wrong_thread",
+            "invalid_time", "last_changed", "album_changed", "thread_changed" then :ms_read_changed
+        else reason
+        end
+      end
       return reason unless HistoryFailure::REASONS.include?(reason)
       HistoryFailure.new(reason, response["attempts_remaining"])
     end

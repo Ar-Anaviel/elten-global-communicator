@@ -25,10 +25,22 @@ func (s *session) execute(ctx context.Context, req request) response {
 		return s.probePhone(ctx, req.Phone, s.client.IsOnWhatsApp)
 	case "start_chat":
 		return s.startChat(ctx, req, s.client.GetBlocklist, s.client.SendMessage)
+	case "group_members":
+		_, result := s.loadGroup(ctx, req)
+		return result
+	case "group_change":
+		return s.changeGroup(ctx, req, s.client)
+	case "presence":
+		return s.presence(ctx, req, s.client)
+	case "schedule_target":
+		return s.scheduleTarget(req)
 	}
 	s.mu.Lock()
 	if s.probed != nil && !time.Now().Before(s.probed.expires) {
 		s.probed = nil
+	}
+	if s.groupChoice != nil && !time.Now().Before(s.groupChoice.expires) {
+		s.groupChoice = nil
 	}
 	if terminalPhase(s.phase) {
 		reason := s.phase
@@ -46,6 +58,8 @@ func (s *session) execute(ctx context.Context, req request) response {
 			for i := range rows {
 				if thread := s.book.chats[rows[i].ID]; thread != nil {
 					rows[i].SelfChat = s.selfChat(thread.chat)
+					rows[i].CanObserve = s.canObserve(thread)
+					rows[i].MentionVerified = s.mutedMention(thread, rows[i])
 					s.markerPermissions(thread, rows[i].States)
 				}
 				if thread := s.book.chats[rows[i].ID]; thread != nil && len(thread.messages) == 0 {
@@ -57,8 +71,11 @@ func (s *session) execute(ctx context.Context, req request) response {
 				rows[i].DesktopChat = s.desktopTarget(s.account, rows[i].ID).thread != nil
 				if rows[i].Group {
 					rows[i].VoiceChat = s.outgoingVoiceGroup(s.account, rows[i].ID) != nil
+					if room := s.currentVoiceRoom(s.account, rows[i].ID); room != nil {
+						rows[i].VoiceJoin = room.token
+					}
 				} else {
-					rows[i].VoiceChat = s.voice.engine != nil && !s.voicePeer(s.account, rows[i].ID).IsEmpty()
+					rows[i].VoiceChat = s.voice.engine != nil && !s.privatePeer(s.account, rows[i].ID).IsEmpty()
 				}
 			}
 		}
@@ -110,7 +127,9 @@ func (s *session) execute(ctx context.Context, req request) response {
 		return s.sendAlbum(ctx, thread, req, s.client.UploadReader, s.client.SendMessage)
 	case "voice", "download":
 		return s.downloadAttachment(ctx, thread, req, s.client.Download)
-	case "typing":
+	case "played":
+		return s.markPlayed(ctx, thread, req, s.client.GetPrivacySettings)
+	case "typing", "recording":
 		return s.sendTyping(ctx, thread, req, s.client.SendChatPresence)
 	case "edit", "react":
 		return s.changeMessage(ctx, thread, req, s.client.SendMessage)
@@ -137,6 +156,22 @@ func (s *session) execute(ctx context.Context, req request) response {
 	default:
 		return fail("unsupported")
 	}
+}
+
+func (s *session) scheduleTarget(req request) response {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.book.chats[req.Chat]
+	if s.phase != "ready" || s.stopping.Load() || s.account != req.Account || s.account == "" ||
+		!s.forwardChat(t, req.Chat) || t.ReadOnly || t.privateHistory || historyAddress(req.Chat) != t.chat ||
+		t.Group == user(t.chat) || cleanName(t.Title) == "" {
+		return fail("unavailable")
+	}
+	result := response{"ok": true, "account": s.account, "chat": t.ID, "title": t.Title, "group": t.Group}
+	if s.canObserve(t) {
+		result["can_observe"] = true
+	}
+	return result
 }
 
 func (thread *conversation) outgoing(req request) (*waE2E.Message, string) {
@@ -196,6 +231,10 @@ func (s *session) send(ctx context.Context, thread *conversation, req request, s
 	if reason != "" {
 		return fail(reason)
 	}
+	return s.submitText(ctx, thread, req, msg, send, nil)
+}
+
+func (s *session) submitText(ctx context.Context, thread *conversation, req request, msg *waE2E.Message, send messageSender, member *groupMember) response {
 	result, err := send(ctx, thread.chat, msg)
 	if result.Sender.IsEmpty() {
 		result.Sender = s.client.Store.GetJID()
@@ -205,13 +244,27 @@ func (s *session) send(ctx context.Context, thread *conversation, req request, s
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.phase != "ready" || s.stopping.Load() || s.book.chats[req.Chat] != thread {
+	if s.phase != "ready" || s.stopping.Load() || s.book.chats[req.Chat] != thread || req.Account != "" && req.Account != s.account {
 		return fail("uncertain")
 	}
 	if old := thread.byID[result.ID]; old != nil && (!old.Mine || old.Attachment || old.Text != req.Text) {
 		return fail("uncertain")
 	}
+	mentions := messageMentions(req.Text, msg.GetExtendedTextMessage().GetContextInfo())
+	s.book.resolveMentions(mentions)
 	thread.confirmSent(&item{message: message{ID: result.ID, Text: req.Text, Time: result.Timestamp.Unix(), Mine: true, ReplyTo: req.ReplyTo},
-		author: result.Sender.ToNonAD(), sent: true})
+		author: result.Sender.ToNonAD(), sent: true, mentions: mentions})
+	// A matching echo may have reached the thread before the acknowledgement.
+	if entry := thread.byID[result.ID]; member != nil && entry != nil && !entry.Deleted &&
+		len(entry.mentions) == 1 && entry.mentions[0].jid == member.jid {
+		alternate := member.phone
+		if member.jid == member.phone {
+			alternate = member.lid
+		}
+		entry.mentions[0].alias = alternate
+		if s.book.resolveMentions(entry.mentions) {
+			thread.Revision++
+		}
+	}
 	return response{"ok": true, "id": result.ID}
 }

@@ -274,7 +274,7 @@ func TestRestoredMediaSyncDuplicateAndLimits(t *testing.T) {
 		return whatsmeow.SendResponse{}, nil
 	}
 	original := entry.Media
-	for _, invalid := range []*mediaInfo{{Kind: "photo", Bytes: maxInlineBytes + 1}, {Kind: "voice", Bytes: maxVoiceBytes}, {Kind: "document", Bytes: 5, Name: "bad.exe"}, {Kind: "other", Bytes: 5}} {
+	for _, invalid := range []*mediaInfo{{Kind: "photo", Bytes: maxInlineBytes + 1}, {Kind: "voice", Bytes: maxInlineBytes + 1}, {Kind: "document", Bytes: 5, Name: "bad.exe"}, {Kind: "other", Bytes: 5}} {
 		entry.Media = invalid
 		if s.downloadAttachment(t.Context(), thread, req, nil)["error"] != "unavailable" {
 			t.Fatal("offered unsupported media")

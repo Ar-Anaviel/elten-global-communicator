@@ -113,10 +113,17 @@ func (s mediaSelection) downloadName(typ string) string {
 	return "Messenger" + firstNonEmpty(ext, ".bin")
 }
 
+func (a apiAttachment) audioDuration() int {
+	if a.Kind != kindAudio || a.AudioSeconds > transfer.MaxMediaSeconds {
+		return 0
+	}
+	return int(a.AudioSeconds)
+}
+
 func (a apiAttachment) mediaFields(kind string) Fields {
 	f := Fields{"kind": kind, "name": a.mediaName()}
-	if a.Kind == kindAudio && a.AudioSeconds > 0 && a.AudioSeconds <= 604800 {
-		f["seconds"] = int(a.AudioSeconds)
+	if seconds := a.audioDuration(); seconds > 0 {
+		f["seconds"] = seconds
 	}
 	return f
 }

@@ -18,7 +18,7 @@ module Communicator
         end
         nil
       ensure
-        Secrets.erase(bytes)
+        AttachmentTransfer.release(bytes)
       end
     rescue EltenAPI::Tasks::Busy => e
       context&.log&.detail(:task_queue, :busy, kind: :voice, reason: :worker_busy, error: e)
@@ -64,7 +64,7 @@ module Communicator
       @lock.synchronize do
         return if @closed
         @closed = true
-        Secrets.erase(@bytes)
+        AttachmentTransfer.release(@bytes)
         @bytes = nil
       end
       unless done?

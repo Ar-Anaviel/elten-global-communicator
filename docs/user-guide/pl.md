@@ -49,7 +49,23 @@ Pozostawienie zaznaczenia na wiadomości w aktywnej rozmowie przez ponad trzy se
 
 Aby na ekranie głównym Eltena widzieć nieprzeczytane rozmowy, w kategorii **Ustawienia → Ogólne** włącz widżet i zaznacz opcję ukrywania go, gdy nie ma nieprzeczytanych rozmów.
 
+## Planowanie wysyłki
+
+Wpisz tekst bez cytatu. W menu pola edycji lub listy wiadomości wybierz **Zaplanuj wysłanie wiadomości**. Wybierz datę i godzinę według zegara komputera. Elten musi działać, a właściwe konto musi być połączone w ten sam sposób. Po dwóch minutach opóźnienia termin przepada. W głównym menu wybierz **Zaplanowane wiadomości**, aby przejrzeć, usunąć lub ponownie zaplanować działania. Przy niepewnym wyniku wysyłki najpierw sprawdź rozmowę.
+
+W prywatnym czacie przy bezpośrednim połączeniu z WhatsAppem lub Telegramem możesz też zaplanować wysyłkę po wykryciu dostępności albo jednorazowe powiadomienie. Jeśli rozmówca jest już online, działanie może nastąpić od razu. Ustawienia prywatności rozmówcy mogą uniemożliwić wykrycie obecności. W czasie oczekiwania WhatsApp może pokazywać Twoją dostępność, udostępniać nazwę profilu i wysyłać potwierdzenia dostarczenia. Aby zakończyć oczekiwanie, usuń wpis z harmonogramu.
+
+EGK szyfruje lokalny harmonogram osobno dla każdego profilu Eltena. Klucz znajduje się w tym samym katalogu danych. Chroń jego kopie tak jak dane konta. Harmonogram mieści do 100 wpisów, w tym działania zależne od dostępności maksymalnie 16 rozmówców jednocześnie.
+
+## Grupy w WhatsAppie
+
+Przy bezpośrednim połączeniu utwórz grupę z jedną osobą i dodaj kolejne z menu **Uczestnicy i ustawienia grupy**. Nazwa może mieć do 25 znaków. Utworzenie grupy wymaga miejsca na lokalnej liście 200 rozmów. Po wybraniu uczestnika możesz go oznaczyć lub zarządzać jego rolą, jeśli masz odpowiednie uprawnienia. W ustawieniach powiadomień WhatsAppa możesz uwzględnić potwierdzone wzmianki w ostatniej wiadomości wyciszonej grupy.
+
+Gdy WhatsApp potwierdzi możliwość dołączenia i nadal uwzględnia Twoje konto wśród zaproszonych, wybierz **Dołącz do trwającej rozmowy grupowej w WhatsAppie**. To eksperymentalna opcja. Nie powoduje ponownego dzwonienia do grupy. Jeśli stan połączenia się zmienił, otwórz menu ponownie.
+
 ## Wiadomości głosowe, pliki i połączenia
+
+Przy włączonych potwierdzeniach odczytu rozpoczęcie odtwarzania otrzymanej wiadomości głosowej w WhatsAppie wysyła potwierdzenie odsłuchu. W ustawieniach WhatsAppa można też włączyć sygnały pisania i nagrywania głosu. EGK pozwala nagrywać, importować i transkrybować materiały dłuższe niż 15 minut. Większe pliki audio wymagają miejsca na dysku. Lokalna transkrypcja przetwarza długie nagrania we fragmentach. Komunikator może ograniczyć rozmiar lub czas trwania wysyłanego pliku.
 
 Poniższe czynności dotyczą połączeń bezpośrednich.
 

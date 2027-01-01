@@ -2,8 +2,8 @@
 {
   "id": "288980ab-d713-4e39-b8d4-4e912110b145",
   "name": "Elten Global Communicator",
-  "version": "0.6.60",
-  "build_id": 203,
+  "version": "0.6.61",
+  "build_id": 208,
   "EltenAPIVersion": "3.0.5",
   "sources_default_encoding": "UTF-8",
   "author": "Ar-Anaviel",
@@ -91,6 +91,7 @@ require_relative "lib/communicator/messenger_probe"
 require_relative "lib/communicator/messenger"
 require_relative "lib/communicator/messenger_connection"
 require_relative "lib/communicator/voice_fetch"
+require_relative "lib/communicator/whatsapp_groups"
 require_relative "lib/communicator/whatsapp"
 require_relative "lib/communicator/connections"
 require_relative "lib/communicator/whatsapp_login"
@@ -112,6 +113,8 @@ require_relative "lib/communicator/live_calls"
 require_relative "lib/communicator/forwarding"
 require_relative "lib/communicator/message_deletion"
 require_relative "lib/communicator/interrupted_drafts"
+require_relative "lib/communicator/schedule_store"
+require_relative "lib/communicator/scheduled_messages"
 require_relative "lib/communicator/hub"
 require_relative "lib/communicator/form_choices"
 require_relative "lib/communicator/diagnostic_report"
@@ -124,6 +127,8 @@ require_relative "lib/communicator/composer"
 require_relative "lib/communicator/sound_file"
 require_relative "lib/communicator/sounds"
 require_relative "lib/communicator/new_conversation_view"
+require_relative "lib/communicator/schedule_view"
+require_relative "lib/communicator/whatsapp_group_view"
 require_relative "lib/communicator/media_storage_settings"
 require_relative "lib/communicator/module_settings"
 require_relative "lib/communicator/about"

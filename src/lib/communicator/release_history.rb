@@ -8,6 +8,20 @@ module Communicator
 
     def releases
       {
+        "0.6.61" => [
+          Language.text("New features"),
+          Language.text("Schedule a text message for a specific date and time. EGK keeps the schedule on this computer. Elten must be running and the original account must be connected. If the time is missed by more than two minutes, reschedule the message manually."),
+          Language.text("In private conversations connected directly to WhatsApp or Telegram, you can schedule a message or a one-off notification for when the contact is online. This depends on the contact’s privacy settings."),
+          Language.text("In WhatsApp you can create and rename groups, manage members and administrators, mention a participant and leave a group. You can also enable notifications for verified mentions in muted groups."),
+          Language.text("WhatsApp now distinguishes recording a voice message from typing. When read receipts are enabled, EGK sends a playback receipt when a received voice message starts playing."),
+          Language.text("Experimental support for joining an ongoing WhatsApp group voice call when WhatsApp confirms that you can join. This action does not ring the group again."),
+          Language.text("Changes"),
+          Language.text("WhatsApp now saves up to 200 recent messages per conversation between sessions, subject to the existing total storage limit."),
+          Language.text("Removed EGK’s 6 MiB limit on voice messages and imported audio, and its 15-minute limit on recording, importing and transcribing audio. Larger files use temporary storage. The messaging service’s own limits still apply."),
+          Language.text("The diagnostic log now records more reasons for skipping notifications and scheduled actions without including message text or contact details."),
+          Language.text("Bug fixes"),
+          Language.text("In encrypted Messenger chats, marking a conversation as read now works when the last message and the activity time differ within the same second. EGK keeps later messages unread and reports why a read receipt could not be sent.")
+        ],
         "0.6.60" => [
           Language.text("Bug fixes"),
           Language.text("EGK now recognises a delayed read confirmation from WhatsApp even after both synchronisation attempts. A conversation could previously remain in the unread widget."),

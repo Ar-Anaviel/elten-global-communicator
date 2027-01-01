@@ -3,8 +3,9 @@ module Communicator
     ENGINES = %w[auto cpp faster].freeze
     SIZES = %w[base tiny small].freeze
     LANGUAGES = %w[auto pl en de uk es fr it ru cs pt].freeze
-    MAX_SECONDS = 900
     RATE = 16_000
+    SEGMENT_BYTES = FasterWhisper::SEGMENT_FRAMES * 2
+    SEEK_PAUSE_AT = SEGMENT_BYTES - 30 * RATE * 2
 
     def self.settings(raw)
       raw = {} unless raw.is_a?(Hash)
@@ -41,7 +42,7 @@ module Communicator
 
     def transcribe(bytes)
       context = Diagnostics.current
-      DiagnosticTask.run(:transcription, title: Language.text("Transcription on this computer"), timeout: 900,
+      DiagnosticTask.run(:transcription, title: Language.text("Transcription on this computer"),
         cancellation_token: EltenAPI::Tasks::CancellationToken.new) do |_, token|
         next transcribe_local(bytes, token) unless @log
         @log.with_context(context) { transcribe_local(bytes, token) }
@@ -73,16 +74,49 @@ module Communicator
 
     def transcribe_local(bytes, token)
       token.raise_if_cancelled!
+      format = ::Audio::Format.new(sample_rate: RATE, channels: 1, sample_type: :s16le)
+      source = bytes.is_a?(String) ? ::Audio.open_data(bytes) : ::Audio.open(bytes.playback_path)
+      transcribe_stream(source.convert(format: format), token)
+    ensure
+      source.close if source.respond_to?(:close)
+    end
+
+    def transcribe_stream(pcm, token)
+      transcript = +""
+      each_segment(pcm, token) do |samples|
+        begin
+          text = transcribe_segment(samples, token)
+          token.raise_if_cancelled!
+          transcript << "\n" unless transcript.empty?
+          transcript << text
+        rescue Failure => e
+          raise unless e.reason == :whisper_empty
+        ensure
+          Secrets.erase(text)
+        end
+      end
+      token.raise_if_cancelled!
+      raise Failure.new(:whisper_empty) if transcript.empty?
+      complete = true
+      transcript
+    ensure
+      Secrets.erase(transcript) unless complete
+    end
+
+    def transcribe_segment(samples, token)
+      token.raise_if_cancelled!
       @log&.detail(:transcript_model, :start, phase: :check)
       model = @models.verified_path
       @log&.detail(:transcript_model, :ok, phase: :check)
+      token.raise_if_cancelled!
       runtime = BridgeRuntime.new(@host.cache_path(""), @host.asset_path(""))
       # Prepare before writing any audio. The runtime verifies the exact DLL set.
       cli = @cli
       cli = runtime.prepare(cli, WhisperBuild::WINDOWS_X64) if cli && !Communicator.posix?
       wave = runtime.recording_path
       @log&.detail(:transcript_media, :start, storage: :disk, phase: :before)
-      write_wave(bytes, wave, token)
+      token.raise_if_cancelled!
+      write_wave(samples, wave)
       token.raise_if_cancelled!
       raise Failure.new(:storage) unless runtime.owns_directory? && BridgeRuntime.ordinary_file?(wave)
       @log&.detail(:transcript_media, :ok, storage: :disk, phase: :after)
@@ -119,29 +153,39 @@ module Communicator
       Secrets.erase(raw)
     end
 
-    def write_wave(bytes, wave, token)
-      format = ::Audio::Format.new(sample_rate: RATE, channels: 1, sample_type: :s16le)
-      source = ::Audio.open_data(bytes)
-      encode_wave(source.convert(format: format), wave, token)
+    # Bound the decoded audio held by either engine. Prefer a short pause
+    # near the end of each batch without dropping or repeating any samples.
+    def each_segment(pcm, token)
+      samples = +"".b
+      pcm.each_pcm do |part|
+        token.raise_if_cancelled!
+        raise Failure.new(:audio) unless part.bytesize.even?
+        offset = 0
+        while offset < part.bytesize
+          count = [part.bytesize - offset, SEGMENT_BYTES - samples.bytesize].min
+          samples << part.byteslice(offset, count)
+          offset += count
+          next unless samples.bytesize == SEGMENT_BYTES || (samples.bytesize >= SEEK_PAUSE_AT && pause?(samples))
+          yield samples if samples.match?(/[^\x00]/n)
+          Secrets.erase(samples)
+          token.raise_if_cancelled!
+        end
+      end
+      token.raise_if_cancelled!
+      yield samples if samples.match?(/[^\x00]/n)
     ensure
-      source.close if source.respond_to?(:close)
+      Secrets.erase(samples)
     end
 
-    def encode_wave(pcm, wave, token)
+    def pause?(samples)
+      samples.unpack("s<*", offset: samples.bytesize - RATE / 4).all? { |sample| sample.abs < 256 }
+    end
+
+    def write_wave(samples, wave)
+      length = samples.bytesize
       File.open(wave, BridgeRuntime::CREATE, 0o600) do |io|
-        io.seek(44)
-        length = 0
-        audible = false
-        pcm.each_pcm do |part|
-          token.raise_if_cancelled!
-          length += part.bytesize
-          raise Failure.new(:whisper_long) if length > MAX_SECONDS * RATE * 2
-          audible ||= part.match?(/[^\x00]/n)
-          io.write(part)
-        end
-        raise Failure.new(:whisper_empty) unless audible && length.even?
-        io.rewind
         io.write(["RIFF", length + 36, "WAVEfmt ", 16, 1, 1, RATE, RATE * 2, 2, 16, "data", length].pack("a4Va8VvvVVvva4V"))
+        io.write(samples)
       end
     end
 

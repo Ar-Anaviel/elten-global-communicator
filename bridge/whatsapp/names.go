@@ -215,7 +215,7 @@ func (s *session) profileEvent(raw any) {
 		defer s.mu.Unlock()
 		if t := s.book.chats[event.JID.String()]; t != nil && t.Group && (len(event.Join)+len(event.Leave)+len(event.Promote)+len(event.Demote) != 0 ||
 			event.ParticipantVersionID != "" || event.Delete != nil || event.Link != nil || event.Unlink != nil ||
-			event.Suspended || event.Announce != nil) {
+			event.Suspended || event.Announce != nil || event.Locked != nil || event.MembershipApprovalMode != nil || event.Ephemeral != nil) {
 			t.groupRevision++
 		}
 		if event.Name != nil {

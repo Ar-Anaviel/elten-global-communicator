@@ -96,6 +96,41 @@ func pendingReceipts(rows []*item) map[types.JID][]*item {
 	return senders
 }
 
+func (s *session) markPlayed(ctx context.Context, thread *conversation, req request, privacy func(context.Context) types.PrivacySettings) response {
+	s.mu.Lock()
+	entry := thread.byID[req.ID]
+	owner := s.client.Store.GetJID()
+	current := func() bool {
+		return ctx.Err() == nil && s.phase == "ready" && !s.stopping.Load() && req.Account != "" && req.Account == s.account &&
+			s.client.Store.GetJID() == owner && s.book.chats[req.Chat] == thread && thread.byID[req.ID] == entry &&
+			s.canDownloadMedia(thread, entry) && !entry.Mine && entry.Media.Kind == "voice"
+	}
+	if !current() {
+		s.mu.Unlock()
+		return fail("unavailable")
+	}
+	chat, sender := thread.chat, entry.author
+	s.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	// MarkRead only applies the read-receipt preference to ordinary reads.
+	// Never send a played receipt if the user's preference is unknown.
+	if privacy(ctx).ReadReceipts != types.PrivacySettingAll {
+		return response{"ok": true, "sent": false}
+	}
+	s.mu.Lock()
+	valid := current() && thread.chat == chat && entry.author == sender
+	s.mu.Unlock()
+	if !valid {
+		return fail("unavailable")
+	}
+	if err := s.markRead(ctx, []types.MessageID{req.ID}, time.Now(), chat, sender, types.ReceiptTypePlayed); err != nil {
+		return networkFailure(err)
+	}
+	return response{"ok": true, "sent": true}
+}
+
 // Keep only the failed chat mutation, never a copy of the message or its
 // receipts. A new arrival, a replaced row or another device's marker wins.
 type pendingReadMarker struct {

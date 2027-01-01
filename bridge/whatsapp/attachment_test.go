@@ -32,7 +32,7 @@ func TestVoiceFrames(t *testing.T) {
 	large := frame(append(voiceSample(), make([]byte, normalFrameLimit)...))
 	var out bytes.Buffer
 	serve(strings.NewReader(strings.Join([]string{good, large, frame([]byte("not audio")),
-		strings.Replace(good, ":2,", ":0,", 1), strings.Replace(good, ":2,", ":3601,", 1),
+		strings.Replace(good, ":2,", ":0,", 1), strings.Replace(good, ":2,", ":2147483648,", 1),
 		strings.Replace(good, ":2,", `:2,"name":"x.pdf",`, 1),
 		`{"op":"download","chat":"test","id":"a","text":"url"}`,
 		`{"op":"download","chat":"test","id":"a"}`}, "\n")), &out)
@@ -67,12 +67,17 @@ func TestImportedAudioFrames(t *testing.T) {
 		}
 	}
 	check(audio, "offline")
+	for _, seconds := range []string{"901", "3601", "86401", "604801", "2147483647"} {
+		long := strings.Replace(audio, `"seconds":2`, `"seconds":`+seconds, 1)
+		check(long, "offline")
+		check(strings.Replace(long, `"media_kind":"audio",`, "", 1), "offline")
+	}
 	for _, invalid := range []string{
 		strings.Replace(audio, `"audio"`, `"image"`, 1),
 		strings.Replace(audio, `"audio"`, `"voice"`, 1),
 		strings.Replace(audio, data, "AAAA", 1),
 		strings.Replace(audio, `"seconds":2`, `"seconds":0`, 1),
-		strings.Replace(audio, `"seconds":2`, `"seconds":3601`, 1),
+		strings.Replace(audio, `"seconds":2`, `"seconds":2147483648`, 1),
 		strings.Replace(audio, `"data":`, `"name":"test.ogg","data":`, 1),
 		strings.Replace(audio, `"data":`, `"text":"caption","data":`, 1),
 		strings.Replace(audio, `"data":`, `"transfer":"`+transferFixture+`","data":`, 1),

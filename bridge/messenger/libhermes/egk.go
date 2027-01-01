@@ -226,6 +226,3 @@ func (c *Core) React(ctx context.Context, id, mid, emoji string) error {
 func (c *Core) Mute(ctx context.Context, id string, muted bool, duration time.Duration) error {
 	return c.muteThread(ctx, id, muted, duration)
 }
-func (c *Core) MarkRead(ctx context.Context, id, mid string) (int, error) {
-	return c.readThrough(ctx, id, mid, true, c.publishRead)
-}

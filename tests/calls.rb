@@ -132,12 +132,12 @@ class CallTest < Minitest::Test
       when "hello"
         { "protocol" => 1, "library" => "messagix", "version" => Communicator::MessengerBuild::VERSION,
           "live" => true, "e2ee" => true, "call_thread" => capable, "desktop" => capable,
-          "voice_call" => voice_codec, "voice_group_dial" => group_dial }
+          "voice_call" => voice_codec, "voice_group_dial" => group_dial, "voice_group_join" => group_dial }
       when "resume" then { "step" => "ready" }
       when "snapshot"
         { "account" => "a" * 32, "items" => [{ "id" => "c", "title" => "Anna", "unread" => 0,
           "time" => 1720000000, "group" => group, "e2ee" => encrypted, "desktop_chat" => desktop_chat,
-          "voice_group_id" => group_ref, "voice_chat" => voice_codec == "pcm48" }] }
+          "voice_group_id" => group_ref, "voice_join" => group_ref, "voice_chat" => voice_codec == "pcm48" }.compact] }
       when "history"
         @openings << data
         { "items" => [], "recent_status" => "local" }

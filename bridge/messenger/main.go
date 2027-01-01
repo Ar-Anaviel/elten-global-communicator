@@ -68,6 +68,8 @@ func validInboxFields(op string, seen map[string]bool) bool {
 		extra--
 	}
 	switch op {
+	case "schedule_target":
+		return extra == 0
 	case "history":
 		if seen["cursor"] {
 			extra--
@@ -102,7 +104,7 @@ func validInboxFields(op string, seen map[string]bool) bool {
 	case "album":
 		return extra == 1 && seen["items"]
 	case "send_voice":
-		return seen["data"] && (extra == 1 || extra == 2 && seen["media_kind"])
+		return seen["data"] != seen["transfer"] && (extra == 1 || extra == 2 && seen["media_kind"])
 	default:
 		return false
 	}

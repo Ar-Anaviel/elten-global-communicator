@@ -10,8 +10,10 @@ module Communicator
     include MessengerDiagnostics
     include MessengerConnection
     include NewConversation
+    include GroupManagement
     include Forwarding
     include MessageDeletion
+    include ScheduledMessages
     include PhoneCalls
     include LiveCalls
 
@@ -45,7 +47,13 @@ module Communicator
       client.respond_to?(:typing?) && client.typing?(chat)
     end
 
-    def typing(chat, cancel: false)
+    def recording_voice?(chat)
+      return false unless chat.key == @active && direct_network(chat) == "whatsapp"
+      client = thread_source(chat.key)
+      client.respond_to?(:recording_voice?) && client.recording_voice?(chat)
+    end
+
+    def typing(chat, cancel: false, recording: false)
       check_session
       return unless connected? && @active == chat.key
       log = @diagnostics
@@ -54,8 +62,8 @@ module Communicator
       reason = if chat.readonly then :readonly
       elsif !@inbox.chats[chat.key]&.same_thread?(chat) then :wrong_thread
       elsif network == "whatsapp" && !wa then :disabled
-      elsif !wa && !(network == "telegram" && !cancel) then :unsupported
-      elsif @typing_task && !@typing_task.done? then :worker_busy
+      elsif !wa && !(network == "telegram" && !cancel && !recording) then :unsupported
+      elsif !recording && @typing_task && !@typing_task.done? then :worker_busy
       end
       if reason
         unless @typing_skip == [reason, cancel]
@@ -65,6 +73,7 @@ module Communicator
         return
       end
       @typing_skip = nil
+      @typing_task&.cancel if recording
       @typing_task&.close
       client = @source.for_network(network)
       parent = nil
@@ -72,7 +81,7 @@ module Communicator
       @typing_task = DiagnosticWorker.start(:typing, context: parent, timeout: 5) do |token|
         log.with_context(parent) do
           log.observe(:typing_state, network: network, phase: :execute, cancelled: cancel) do
-            wa ? client.typing(chat, token, cancel: cancel) : client.typing(chat, token)
+            wa ? client.typing(chat, token, cancel: cancel, recording: recording) : client.typing(chat, token)
           end
         end
       end
@@ -101,6 +110,7 @@ module Communicator
     def initialize(host)
       @host = host
       VoiceRecorder.cleanup(host) if host.respond_to?(:cache_path)
+      @transfer_cleanup = AttachmentTransfer.setup_cleanup(host)
       @diagnostics = Diagnostics.new(host)
       @interrupted_drafts = {}
       @missing_draft_accounts = []
@@ -177,6 +187,7 @@ module Communicator
 
     def apply_profile_settings
       @settings_path = SessionFiles.settings_path
+      load_schedule
       settings = read_profile_settings
       @interface_language = Language.select(settings["interface_language"])
       @legacy_settings = !settings.empty? && !settings.key?("show_changes")
@@ -192,6 +203,7 @@ module Communicator
       @newest_first = settings["newest_first"] != false
       @thread_updates = NotificationPreferences.thread_updates(settings["thread_updates"])
       @wa_typing = settings["wa_typing"] == true
+      @wa_muted_mentions = settings["wa_muted_mentions"] == true
       @whatsapp_voice_prefetch = settings["whatsapp_voice_prefetch"] == true
       @unread_sound = settings["unread_sound"] != false
       @transcription = Whisper.settings(settings["transcription"])
@@ -235,7 +247,7 @@ module Communicator
       @voice_autoplay == "elten" ? Configuration.autoplay.to_s : @voice_autoplay
     end
 
-    attr_reader :configured, :notifying, :wa_typing
+    attr_reader :configured, :notifying, :wa_typing, :wa_muted_mentions
 
     def visible?
       @visible
@@ -267,6 +279,7 @@ module Communicator
     end
 
     def configure(networks, visible, notifications, unread_only: @inbox.unread_networks,
+      wa_muted_mentions: @wa_muted_mentions,
       sounds: @sounds.choices, unread_sound: @unread_sound, wa_typing: @wa_typing, wa_auto: @wa_auto, ms_auto: @ms_auto, routes: @routes,
       voice_output: @voice_output, call_notifications: @call_notifications, foreground_calls: @window_modes,
       group_calls: @group_calls, call_preferences: @call_preferences, thread_updates: @thread_updates,
@@ -315,6 +328,7 @@ module Communicator
         "call_notifications" => call_notifications, "foreground_calls" => foreground_calls, "previews" => previews,
         "routes" => routes, "wa_auto" => wa_auto == true, "ms_auto" => ms_auto == true, "show_changes" => show_changes == true,
         "wa_typing" => wa_typing == true, "sounds" => selected_sounds.choices, "unread_sound" => unread_sound,
+        "wa_muted_mentions" => wa_muted_mentions == true,
         "voice_autoplay" => voice_autoplay,
         "whatsapp_voice_prefetch" => whatsapp_voice_prefetch == true,
         "transcription" => transcription,
@@ -339,6 +353,12 @@ module Communicator
       @show_changes = show_changes == true
       @visible = visible
       @wa_typing = wa_typing == true
+      if @wa_muted_mentions && wa_muted_mentions != true
+        @notices.keys.each do |key|
+          withdraw_notice(key, reason: :muted) if key.first == "whatsapp" && @inbox.chats[key]&.muted
+        end
+      end
+      @wa_muted_mentions = wa_muted_mentions == true
       @whatsapp_voice_prefetch = whatsapp_voice_prefetch == true
       @source.whatsapp.clear_prefetched_voice if whatsapp? && !@whatsapp_voice_prefetch && @source.whatsapp.respond_to?(:clear_prefetched_voice)
       @sounds = selected_sounds
@@ -455,6 +475,7 @@ module Communicator
     end
 
     def disconnect(reason = nil)
+      cancel_schedule_work
       failures = @configured.select { |key| connected_network?(key) } if reason && connected?
       close_connection_notices
       @resume_markers.clear
@@ -524,16 +545,21 @@ module Communicator
 
     def maintain_media_cache
       cache = @media_cache
-      return unless cache.available?
       if @media_expiry
         return unless @media_expiry.done?
         @media_expiry.take
         @media_expiry.close
         @media_expiry = nil
       end
+      return if @live_session&.waiting_for_poll_slot?
+      if @transfer_cleanup&.schedule?
+        cleanup = @transfer_cleanup
+        @media_expiry = DiagnosticWorker.start(:media_expire, context: Diagnostics.current, timeout: 60) { cleanup.sweep }
+        return
+      end
+      return unless cache.available?
       now = monotonic
       return if now < @next_media_expiry
-      return if @live_session&.waiting_for_poll_slot?
       @next_media_expiry = now + 3600
       return unless cache.stored?
       @media_expiry = DiagnosticWorker.start(:media_expire, context: Diagnostics.current, timeout: 60) { cache.expire }
@@ -562,6 +588,7 @@ module Communicator
       clock_log.tick_phase(timing, :resume)
       tick_resumes
       check_connection_delays
+      tick_schedule
       maintain_media_cache
       clock_log.tick_phase(timing, :invitations)
       tick_calls if connected?
@@ -843,7 +870,8 @@ module Communicator
     def send_voice(chat, note, reply_to: nil)
       raise Failure.new(:readonly) unless chat.writable?
       raise Failure.new(:unsupported) unless media_upload_supported?(chat, reply_to: reply_to)
-      result = with_chat(chat, Language.text("Sending the recording. Press Escape to stop waiting."), true, timeout: 55, show_after: 2) do |source, token|
+      timeout = note.is_a?(VoiceNote) && note.bytes.is_a?(AttachmentTransfer) ? AttachmentTransfer::TASK_TIMEOUT : 55
+      result = with_chat(chat, Language.text("Sending the recording. Press Escape to stop waiting."), true, timeout: timeout, show_after: 2) do |source, token|
         source.send_voice(chat, note, token, reply_to: reply_to)
       end
       after_send(chat)
@@ -899,20 +927,29 @@ module Communicator
       raise Failure.new(:unavailable) unless message.voice_seconds && direct_network(chat)
       log = @diagnostics
       cache = @media_cache
-      with_chat(chat, Language.text("Downloading the voice message"), timeout: 55, playback: playback) do |source, token|
+      data = nil
+      timeout = AttachmentTransfer.voice_file?(message) ? AttachmentTransfer::TASK_TIMEOUT : 55
+      accepted = with_chat(chat, Language.text("Downloading the voice message"), timeout: timeout, playback: playback) do |source, token|
         log.track(:voice, network: direct_network(chat), source: pending ? :manual_takeover : :manual) do
-          pending ? pending.wait(token) : cache.fetch(source, chat, message, token, voice: true) { source.voice(chat, message, token) }
+          Thread.handle_interrupt(EltenAPI::Tasks::Cancelled => :never, EltenAPI::Tasks::TimedOut => :never) do
+            data = pending ? pending.wait(token) : cache.fetch(source, chat, message, token, voice: true) { source.voice(chat, message, token) }
+          end
         end
       end
+    ensure
+      AttachmentTransfer.release(data) unless accepted
     end
 
     def voice_played(chat, message)
-      return unless direct_network(chat) == "telegram" && message.voice_seconds && !message.mine
+      return if message.mine || message.deleted || !message.voice_seconds
+      network = direct_network(chat)
+      return queue_played(chat, message) if network == "whatsapp"
+      return unless network == "telegram"
       with_chat(chat, Language.text("Sending a playback receipt to Telegram")) do |source, token|
         source.voice_played(chat, message, token)
       end
     rescue Failure => e
-      @diagnostics.record(:receipt, e.reason, network: :telegram, error: e)
+      @diagnostics.record(:receipt, e.reason, network: network, error: e)
     end
 
     def edit_message(chat, message, text)
@@ -1250,7 +1287,7 @@ module Communicator
       end
       previous = @inbox.known_chats
       interrupted = @inbox.errors.map(&:first)
-      changes = @inbox.replace(result)
+      changes = @inbox.replace(result) { |muted| notify_chat?(muted) }
       compare_reads(previous, held_beeper) if fresh
       if !changes.empty? || previous_errors != result.errors || (Diagnostics.current && !Diagnostics.current.background)
         @diagnostics.detail(:snapshot_apply, result.errors.empty? ? :ok : :partial, rows: result.chats.size,

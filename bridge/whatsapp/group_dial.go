@@ -26,9 +26,7 @@ func (s *session) outgoingVoiceGroup(account, chat string) *conversation {
 // Never silently trim a group to the first 31 recipients or fall back to a
 // private call. Use only LIDs supplied for this group by WhatsApp.
 func (s *session) groupDialTargets(group types.JID, info *types.GroupInfo) []string {
-	if info == nil || info.JID != group || info.Suspended || info.IsParent || !info.LinkedParentJID.IsEmpty() ||
-		info.IsDefaultSubGroup || info.IsIncognito || info.IsAnnounce || len(info.Participants) < 3 ||
-		len(info.Participants) > 32 || info.ParticipantCount != 0 && info.ParticipantCount != len(info.Participants) {
+	if !completeGroup(group, info) || info.IsAnnounce || len(info.Participants) < 3 || len(info.Participants) > 32 {
 		return nil
 	}
 	self := s.client.Store.GetLID().ToNonAD()

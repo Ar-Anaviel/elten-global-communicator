@@ -340,7 +340,8 @@ module Communicator
       network = invitation&.network || chat&.account&.network
       session = nil
       @diagnostics.with_context(invitation&.diagnostic_context || Diagnostics.current) do
-        @diagnostics.action(:audio_call, network: network, surface: :call, call_action: invitation ? :answer : :dial,
+        joining = network == "whatsapp" && chat&.group && chat.group_call_ref
+        @diagnostics.action(:audio_call, network: network, surface: :call, call_action: invitation ? :answer : (joining ? :join : :dial),
           incoming: !!invitation, group: invitation ? invitation.group : chat&.group) do
           check_call_start(chat, invitation)
           preferences ||= CallPreferences.resolve(@call_preferences)

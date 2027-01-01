@@ -32,10 +32,7 @@ module Communicator
 
     def audio_parts(item)
       return [] unless file_attachment?(item)
-      attachment_parts(item).select do |part|
-        media = part.media
-        media.is_a?(DownloadableMedia) && DownloadedFile.preview_kind(media.name, media.bytes, media.kind) == :audio
-      end
+      attachment_parts(item).select { |part| attachment_preview_kind(part) == :audio }
     end
 
     # Scope the cache to this open thread. Receipts and reaction changes
@@ -115,17 +112,21 @@ module Communicator
 
     def transcript_bytes(item, part, download)
       if part
-        file = fetch_attachment(item, part)
-        VoicePlayer.new.validate_attachment(file).dup
+        file = fetch_attachment(item, part, playback: true)
+        player = VoicePlayer.new
+        return player.validate_attachment(file).dup if file.preview_kind == :audio
+        MediaTrace.phase(:media_probe, kind: :audio) { player.validate_track(file) }
+        retained = true
+        file
       else
         data = @hub.voice(@chat, item, pending: download)
         VoicePlayer.new.validate_voice(data, messenger: @view.messenger?(@chat))
       end
     rescue Failure
-      Secrets.erase(data)
+      AttachmentTransfer.release(data)
       raise
     ensure
-      file&.close
+      file&.close unless retained
     end
 
     def request_transcript(item, part = nil, replace: false, step: nil)
@@ -163,9 +164,6 @@ module Communicator
       text = transcript_for(item, part) unless replace
       log.detail(:transcript_access, :ok, kind: part ? :audio : :voice, cached: !!text, retry: replace)
       unless text
-        stage = :transcript_media
-        seconds = part ? part.media.seconds : item.voice_seconds
-        raise Failure.new(:whisper_long) if seconds.to_i > Whisper::MAX_SECONDS
         stage = :transcript_consent
         if !@transcript_consent
           log.detail(:transcript_consent, :start)
@@ -193,7 +191,8 @@ module Communicator
         log.detail(:transcript_media, download ? :takeover : :start, kind: part ? :audio : :voice)
         bytes = transcript_bytes(item, part, download)
         check_transcript_item(item, part)
-        log.detail(:transcript_media, :ok, size_bucket: Diagnostics.size_bucket(bytes.bytesize))
+        size = bytes.is_a?(DownloadedFile) ? bytes.size : bytes.bytesize
+        log.detail(:transcript_media, :ok, size_bucket: Diagnostics.size_bucket(size))
         stage = :transcript_run
         log.detail(:transcript_run, :start)
         pending = engine.transcribe(bytes)
@@ -226,13 +225,12 @@ module Communicator
       when :whisper_backend then Language.text("Speech recognition failed. Check the engine and model in the transcription settings.")
       when :whisper_missing then Language.text("Could not find whisper-cli. You can specify a Python installation with faster-whisper in the transcription settings.")
       when :whisper_empty then Language.text("No speech detected.")
-      when :whisper_long then Language.text("Recordings of up to 15 minutes can be transcribed.")
       else raise
       end
       alert(message)
     ensure
       download&.close
-      Secrets.erase(bytes)
+      AttachmentTransfer.release(bytes)
       Secrets.erase(pending)
       @transcribing = false
     end

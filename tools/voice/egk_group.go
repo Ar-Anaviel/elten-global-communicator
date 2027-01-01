@@ -139,6 +139,49 @@ func voiceGroupSnapshot(ev *events.CallOffer) *signaling.GroupCallUpdate {
 	return u
 }
 
+// A room update is not an incoming call. Only prepare the server's own
+// room after the user has selected it and the bridge has checked membership.
+func (c *Client) PrepareVoiceRoom(u *signaling.GroupCallUpdate) *Call {
+	if u == nil || !u.Joinable || u.TransactionID == 0 || u.Media != "audio" || u.RekeyRequested ||
+		u.GroupJID.Server != types.GroupServer || !voiceUser(u.CallCreator) || u.CallID == "" || u.Relay != nil {
+		return nil
+	}
+	self := c.wa.Store.GetLID().ToNonAD()
+	for _, p := range u.Participants {
+		if !self.IsEmpty() && p.JID == self && (p.State == "invited" || p.State == "ringing") {
+			return c.prepareVoiceGroup(u, u.TransactionID)
+		}
+	}
+	return nil
+}
+
+func (c *Client) prepareVoiceGroup(u *signaling.GroupCallUpdate, revision uint32) *Call {
+	e := c.eng
+	call := &Call{eng: e, id: u.CallID, peer: u.CallCreator, phase: CallPhaseRinging}
+	e.mu.Lock()
+	if e.calls[u.CallID] != nil {
+		e.mu.Unlock()
+		return nil
+	}
+	m := e.entry(u.CallID)
+	m.voiceRoomRevision = revision
+	m.call, m.direction, m.group = call, CallDirectionIncoming, true
+	m.creator, m.from, m.voiceGroup = u.CallCreator, types.NewJID(u.CallID, "call"), u.GroupJID
+	m.selfLID, m.peerLID = c.wa.Store.GetLID().String(), u.CallCreator.String()
+	e.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pre, err := signaling.BuildActiveGroupPreaccept(u.CallID, u.CallCreator, e.nextCallNodeID(), false)
+	if err != nil || !e.applyGroupUpdate(groupCallUpdateFromSignaling(*u)) || e.transmitCallNode(ctx, pre) != nil {
+		e.finishCall(u.CallID, "failed")
+		return nil
+	}
+	if e.lookup(u.CallID) != m {
+		return nil
+	}
+	return call
+}
+
 // Only the room can end the entire call. Individual participants leaving
 // are reflected in roster updates, not a local hangup.
 func (e *engine) groupTerminated(meta types.BasicCallMeta) bool {

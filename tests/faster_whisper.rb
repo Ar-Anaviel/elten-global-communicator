@@ -161,6 +161,7 @@ class FasterWhisperTest < Minitest::Test
   end
 
   def test_command_is_isolated_and_arguments_never_become_source_code
+    assert_includes Engine::PYTHON, "0 < count <= #{Whisper::SEGMENT_BYTES / 2}"
     with_interpreter do |file|
       model = File.join(File.dirname(file), "model Żółć")
       wave = File.join(File.dirname(file), "voice & more.wav")

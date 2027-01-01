@@ -306,6 +306,8 @@ module Communicator
         return Language.text("Audio transmission interrupted. Disconnected.") if @session.status["failure"] == :frames_lost
         return Language.text("Disconnected after the list of call participants changed.") if @session.status["failure"] == :group_changed
         return @view.error_text(:ms_group_unavailable) if @session.status["failure"] == :ms_group_unavailable
+      return @view.error_text(:join_unavailable) if @session.status["failure"] == :join_unavailable
+      return @view.error_text(:group_unavailable) if @session.status["failure"] == :group_unavailable
         return Language.text("The connection timed out. Try again.") if @session.status["failure"] == :timeout
         return Language.text("Elten could not check the connection status. Try again.") if @session.status["failure"] == :busy
         return @view.error_text(:voice_encryption) if @network == "messenger" && @session.status["failure"] == :voice_encryption

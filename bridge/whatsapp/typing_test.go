@@ -107,3 +107,77 @@ func TestTypingSignal(t *testing.T) {
 		t.Fatal(signals)
 	}
 }
+
+func TestVoiceRecordingSignal(t *testing.T) {
+	s := offline(t)
+	s.phase, s.account = "ready", strings.Repeat("a", 32)
+	thread := s.book.ensure(types.NewJID("123", types.DefaultUserServer), 1)
+	req := request{Op: "recording", Chat: thread.ID, Account: s.account, Value: new(true)}
+	srv := server{}
+	if srv.execute(req)["error"] != "offline" {
+		t.Fatal("refused recording request")
+	}
+	for _, invalid := range []request{
+		{Op: req.Op, Chat: req.Chat, Account: req.Account},
+		{Op: req.Op, Chat: req.Chat, Value: new(true)},
+		{Op: req.Op, Chat: req.Chat, Account: req.Account, Value: new(true), Text: "private"},
+	} {
+		if srv.execute(invalid)["error"] != "format" {
+			t.Fatal("accepted malformed signal")
+		}
+	}
+	sent := 0
+	run := func() response {
+		return s.sendTyping(t.Context(), thread, req, func(_ context.Context, id types.JID, state types.ChatPresence, media types.ChatPresenceMedia) error {
+			sent++
+			if id != thread.chat || sent == 1 && (state != types.ChatPresenceComposing || media != types.ChatPresenceMediaAudio) ||
+				sent == 2 && state != types.ChatPresencePaused {
+				t.Fatal("wrong media or destination")
+			}
+			return nil
+		})
+	}
+	if run()["ok"] != true {
+		t.Fatal("start")
+	}
+	req.Value = new(false)
+	if run()["ok"] != true {
+		t.Fatal("stop")
+	}
+	req.Account = strings.Repeat("b", 32)
+	if run()["error"] != "unavailable" || sent != 2 {
+		t.Fatal("different account")
+	}
+}
+
+func TestTypingAndRecordingIndependentGroupMembers(t *testing.T) {
+	s := offline(t)
+	s.phase = "ready"
+	thread := s.book.ensure(types.NewJID("1-2", types.GroupServer), 1)
+	group := func() summary { return s.book.snapshot("fixture", 1, thread.ID)["items"].([]summary)[0] }
+	check := func(typing, recording bool) {
+		t.Helper()
+		if row := group(); *row.Typing != typing || row.Recording != recording {
+			t.Fatal("wrong activity")
+		}
+	}
+	check(false, false)
+	a := types.NewJID("111", types.DefaultUserServer)
+	ev := &events.ChatPresence{MessageSource: types.MessageSource{Chat: thread.chat, Sender: a, IsGroup: true},
+		State: types.ChatPresenceComposing, Media: types.ChatPresenceMediaAudio}
+	s.event(ev)
+	check(false, true)
+	ev.Sender, ev.Media = types.NewJID("222", types.HiddenUserServer), types.ChatPresenceMediaText
+	s.event(ev)
+	check(true, true)
+	ev.Sender = a
+	s.event(ev)
+	check(true, false)
+	ev.Media = types.ChatPresenceMediaAudio
+	s.chatPresence(ev, time.Now().Add(-7*time.Second))
+	check(true, false)
+	s.event(ev)
+	ev.State = types.ChatPresencePaused
+	s.event(ev)
+	check(true, false)
+}

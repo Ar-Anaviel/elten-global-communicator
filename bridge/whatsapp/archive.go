@@ -75,8 +75,10 @@ type item struct {
 
 type summary struct {
 	SelfChat    bool            `json:"self_chat,omitempty"`
+	CanObserve  bool            `json:"can_observe,omitempty"`
 	Pinned      *bool           `json:"pinned"`
 	Typing      *bool           `json:"typing,omitempty"`
+	Recording   bool            `json:"recording,omitempty"`
 	ID          string          `json:"id"`
 	Title       string          `json:"title"`
 	Time        int64           `json:"time"`
@@ -89,6 +91,7 @@ type summary struct {
 	ReadOnly    bool            `json:"readonly"`
 	DesktopChat bool            `json:"desktop_chat,omitempty"`
 	VoiceChat   bool            `json:"voice_chat,omitempty"`
+	VoiceJoin   string          `json:"voice_join,omitempty"`
 	Group       bool            `json:"group"`
 	Revision    uint64          `json:"revision"`
 	LastStatus  string          `json:"last_status,omitempty"`
@@ -97,6 +100,7 @@ type summary struct {
 	States      *[]messageState `json:"states,omitempty"`
 
 	MarkedUnread     bool   `json:"marked_unread,omitempty"`
+	MentionVerified  bool   `json:"mention_verified,omitempty"`
 	CanRequestOlder  *bool  `json:"can_request_older,omitempty"`
 	CanRecoverUnread bool   `json:"can_recover_unread,omitempty"`
 	EmptyReadToken   string `json:"empty_read_token,omitempty"`
@@ -115,6 +119,7 @@ type messageState struct {
 
 type conversation struct {
 	pinState
+	joinRoom         *voiceRoom
 	groupRevision    uint64 // Invalidate pending device discovery on a membership or policy change.
 	recovered        bool
 	oldest           *types.MessageInfo
@@ -293,7 +298,10 @@ func (a *archive) snapshot(account string, limit int, selected ...string) respon
 				i = len(page) - 1
 			}
 			active = thread.ID
-			page[i].Typing = new(a.typing.active == active && a.typing.any(now))
+			page[i].Typing = new(false)
+			if a.typing.active == active {
+				*page[i].Typing, page[i].Recording = a.typing.current(now)
+			}
 			messages := thread.messages
 			states := make([]messageState, 0, len(messages))
 			for _, entry := range messages {

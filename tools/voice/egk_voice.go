@@ -253,7 +253,7 @@ func (c *Client) PrepareVoice(ev *events.CallOffer) *Call {
 		if snapshot == nil {
 			return nil
 		}
-		c.eng.onGroupOffer(ev, groupCallUpdateFromSignaling(*snapshot))
+		return c.prepareVoiceGroup(snapshot, 0)
 	} else {
 		c.eng.onOffer(ev)
 	}
@@ -333,6 +333,7 @@ func (e *engine) answer(call *Call) error {
 	e.mu.Lock()
 	m := e.calls[call.id]
 	if m == nil || m.call != call || m.direction != CallDirectionIncoming ||
+		m.voiceRoomRevision != 0 && (m.groupUpdate == nil || m.groupUpdate.TransactionID != m.voiceRoomRevision) ||
 		m.localVideo || m.remoteVideo || m.voiceIncompatible || m.voiceClosing || m.voiceAnswering || m.voiceAnswered {
 		e.mu.Unlock()
 		return errVoice

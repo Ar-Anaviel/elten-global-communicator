@@ -17,7 +17,7 @@ type uploadReader func(context.Context, io.Reader, io.ReadWriteSeeker, whatsmeow
 func checkedFileDownload(ctx context.Context, file *mediaDownload, meta *mediaInfo, target *os.File, download fetchFile) (response, int) {
 	timer := timerFor(ctx)
 	timer.enter(mediaPrepare)
-	if meta.Kind == "voice" || file.wire == 0 || meta.wireSize() != file.wire || ctx.Err() != nil {
+	if file.wire == 0 || meta.wireSize() != file.wire || ctx.Err() != nil {
 		return fail("unavailable"), 0
 	}
 	if target.Truncate(0) != nil {
@@ -38,7 +38,7 @@ func checkedFileDownload(ctx context.Context, file *mediaDownload, meta *mediaIn
 	if err != nil {
 		return fail("media_storage"), 0
 	}
-	if uint64(stat.Size()) != meta.Bytes {
+	if uint64(stat.Size()) != meta.Bytes || meta.Kind == "voice" && !opusFile(target) {
 		return fail("media_response"), 0
 	}
 	if _, err = target.Seek(0, io.SeekStart); err != nil {

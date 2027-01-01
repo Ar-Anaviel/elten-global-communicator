@@ -129,9 +129,10 @@ func (r request) validDocument() bool {
 
 func (r request) validVoice() bool {
 	return r.Op == "send_voice" && (r.MediaKind == "" || r.MediaKind == "audio") &&
-		r == (request{Op: r.Op, Chat: r.Chat, MediaKind: r.MediaKind, Data: r.Data, Seconds: r.Seconds, ReplyTo: r.ReplyTo}) &&
+		r == (request{Op: r.Op, Chat: r.Chat, MediaKind: r.MediaKind, Data: r.Data, Transfer: r.Transfer, Seconds: r.Seconds, ReplyTo: r.ReplyTo}) &&
 		validID(r.Chat) && (r.ReplyTo == nil || validID(*r.ReplyTo)) &&
-		r.Seconds >= 1 && r.Seconds <= 3600 && r.Data != nil && len(*r.Data) <= maxVoiceBytes && oggOpus(*r.Data)
+		r.Seconds >= 1 && r.Seconds <= transfer.MaxMediaSeconds &&
+		(r.Data == nil && transfer.Valid(r.Transfer) || r.Transfer == "" && r.Data != nil && len(*r.Data) <= maxInlineBytes && oggOpus(*r.Data))
 }
 
 type uploadContext struct{}
@@ -310,6 +311,9 @@ func (s *session) sendAttachmentWithReader(ctx context.Context, thread *conversa
 			return trace.failure("media_storage")
 		}
 		defer source.Close()
+		if kind == whatsmeow.MediaAudio && !opusFile(source) {
+			return trace.failure("format")
+		}
 		if native {
 			stat, err := source.Stat()
 			if err != nil {

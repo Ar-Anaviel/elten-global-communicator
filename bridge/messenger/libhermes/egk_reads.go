@@ -321,62 +321,91 @@ func (c *Core) publishRead(ctx context.Context, t *threadRow, p readPlan) error 
 	return nil
 }
 
-func (c *Core) Visit(ctx context.Context, id, mid string) (int, error) {
-	return c.readThrough(ctx, id, mid, false, c.publishRead)
+func (c *Core) ReadWithReason(ctx context.Context, owner, id, mid string, whole bool) (int, string, error) {
+	return c.readDetailed(ctx, owner, id, mid, whole, c.publishRead)
 }
 
-func (c *Core) readThrough(ctx context.Context, id, mid string, whole bool, publish func(context.Context, *threadRow, readPlan) error) (int, error) {
-	owner := c.selfID()
+func (c *Core) readDetailed(ctx context.Context, owner, id, mid string, whole bool, publish func(context.Context, *threadRow, readPlan) error) (int, string, error) {
+	if owner == "" || owner != c.selfID() {
+		return 0, "account_changed", ErrAccount
+	}
 	t := c.store.GetThread(id)
+	if t == nil || !t.Visible() || t.IsRequest() {
+		return 0, "thread_unavailable", ErrAccount
+	}
 	m := c.store.GetMessage(mid)
 	// A retraction can be the last row when the user marks the entire chat
 	// read. It is only a boundary, never itself an unread item or receipt.
-	if t == nil || !t.Visible() || t.IsRequest() || mid == "" || m == nil || m.ThreadID != id ||
-		(m.IsSystem || m.IsUnsent) && !(whole && m.IsUnsent) || m.SenderID == "" || m.Timestamp <= 0 || owner == "" {
-		return 0, ErrAccount
+	switch {
+	case mid == "" || m == nil:
+		return 0, "message_missing", ErrAccount
+	case m.ThreadID != id:
+		return 0, "wrong_thread", ErrAccount
+	case (m.IsSystem || m.IsUnsent) && !(whole && m.IsUnsent):
+		return 0, "system_message", ErrAccount
+	case m.SenderID == "":
+		return 0, "invalid_sender", ErrAccount
+	case m.Timestamp <= 0:
+		return 0, "invalid_time", ErrAccount
 	}
+	reason := ""
 	if whole {
 		last := c.store.ListMessages(id, 0, 1)
-		if len(last) == 0 || last[len(last)-1].ID != mid || m.Timestamp < t.LastActivity {
-			return 0, ErrAccount
+		if len(last) == 0 || last[len(last)-1].ID != mid {
+			return 0, "last_changed", ErrAccount
+		}
+		if m.Timestamp < t.LastActivity {
+			// Encrypted envelopes can have second precision. The actual row
+			// still bounds both receipts, even when inbox activity is later.
+			if !t.Type.IsWhatsApp() || m.Timestamp/1000 != t.LastActivity/1000 {
+				return 0, "newer_activity", ErrAccount
+			}
+			if m.WAChat != t.chatJID().String() || m.WASender != waTypes.NewJID(m.SenderID, waTypes.MessengerServer).String() ||
+				t.Type.IsOneToOne() && m.SenderID != owner && m.SenderID != id {
+				return 0, "receipt_peer", ErrAccount
+			}
+			reason = "same_second"
 		}
 	}
 	if len(m.Attachments) > 0 && c.albumMessage(m.toAPI(c.selfID(), nil)).ID != mid {
-		return 0, ErrAccount
+		return 0, "album_changed", ErrAccount
 	}
 	items, err := c.unreadItems(t)
 	if err != nil {
-		return 0, err
+		return 0, "read_storage", err
 	}
 	p, err := planRead(t, readPosition{mid, m.Timestamp}, items)
 	if err != nil {
-		return 0, err
+		return 0, "receipt_peer", err
 	}
 	if len(p.seen) == 0 && (!whole || m.Timestamp <= t.LastRead) {
-		return c.unreadCount(t), nil
+		return c.unreadCount(t), reason, nil
 	}
 	if err = ctx.Err(); err != nil {
-		return 0, err
+		return 0, "read_cancelled", err
 	}
 	if owner != c.selfID() {
-		return 0, ErrAccount
+		return 0, "account_changed", ErrAccount
 	}
 	if err = publish(ctx, t, p); err != nil {
-		return 0, err
+		return 0, "read_transport", err
 	}
 	c.readEdgeMu.Lock()
 	defer c.readEdgeMu.Unlock()
 	if err = ctx.Err(); err != nil {
-		return 0, err
+		return 0, "read_cancelled", err
 	}
 	current := c.store.GetThread(id)
-	if current == nil || current.Type != t.Type || current.FBKey != t.FBKey || !current.Visible() || current.IsRequest() || owner != c.selfID() {
-		return 0, ErrAccount
+	if owner != c.selfID() {
+		return 0, "account_changed", ErrAccount
+	}
+	if current == nil || current.Type != t.Type || current.FBKey != t.FBKey || !current.Visible() || current.IsRequest() {
+		return 0, "thread_changed", ErrAccount
 	}
 	// Reconcile arrivals during the request without ever extending its target.
 	now, err := c.unreadItems(current)
 	if err != nil {
-		return 0, err
+		return 0, "read_storage", err
 	}
 	for _, item := range now {
 		if p.seen[item.id] != item.at {
@@ -386,9 +415,9 @@ func (c *Core) readThrough(ctx context.Context, id, mid string, whole bool, publ
 	c.commitRead(current, m.Timestamp, p.mark, p.seen, true)
 	current = c.store.GetThread(id)
 	if current == nil {
-		return 0, ErrAccount
+		return 0, "thread_changed", ErrAccount
 	}
-	return c.unreadCount(current), nil
+	return c.unreadCount(current), reason, nil
 }
 
 // Called under readEdgeMu by both local actions and our other devices.

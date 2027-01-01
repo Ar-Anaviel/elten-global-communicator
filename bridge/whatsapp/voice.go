@@ -20,8 +20,6 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
-const maxVoiceBytes = 6 << 20
-
 // Store only the fields used for authenticated downloads. In particular,
 // do not retain the sender-supplied URL, thumbnails or quoted messages.
 type mediaDownload struct {
@@ -51,11 +49,7 @@ func mediaWireSize(n uint64) int64 {
 }
 
 func (m *mediaInfo) wireSize() int64 {
-	size := mediaWireSize(m.Bytes)
-	if m.Kind == "voice" && size > maxVoiceBytes {
-		return 0
-	}
-	return size
+	return mediaWireSize(m.Bytes)
 }
 
 func downloadMetadata(msg *waE2E.Message, media *mediaInfo) *mediaDownload {
@@ -317,7 +311,7 @@ func (s *session) downloadWithRecovery(ctx context.Context, thread *conversation
 	}
 	meta := entry.Media
 	if req.Transfer == "" && meta.Bytes > maxInlineBytes ||
-		req.Transfer != "" && (req.Op != "download" || meta.Kind == "voice" || !transfer.Valid(req.Transfer)) {
+		req.Transfer != "" && (req.Op != "download" && req.Op != "voice" || prefetch || !transfer.Valid(req.Transfer)) {
 		return trace.failure("unavailable")
 	}
 	mayRefresh := entry.cachedMedia && entry.download != nil
@@ -472,4 +466,11 @@ func oggOpus(b []byte) bool {
 		return false
 	}
 	return len(b) >= 28+int(b[27]) && string(b[28:36]) == "OpusHead" && b[36] == 1 && (b[37] == 1 || b[37] == 2)
+}
+
+func opusFile(file *os.File) bool {
+	var header [28 + 255]byte
+	defer clear(header[:])
+	n, err := file.ReadAt(header[:], 0)
+	return (err == nil || errors.Is(err, io.EOF)) && oggOpus(header[:n])
 }

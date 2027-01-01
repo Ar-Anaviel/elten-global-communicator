@@ -20,11 +20,15 @@ func groupIdentity(p types.GroupParticipant) (lid, phone types.JID, ok bool) {
 	return
 }
 
+func completeGroup(group types.JID, info *types.GroupInfo) bool {
+	return info != nil && info.JID == group && !info.Suspended && !info.IsParent && info.LinkedParentJID.IsEmpty() &&
+		!info.IsDefaultSubGroup && !info.IsIncognito && (info.ParticipantCount == 0 || info.ParticipantCount == len(info.Participants))
+}
+
 // Require the exact account and author in the server's current group
 // membership. A known alias must not contradict either participant.
 func (s *session) mayModerate(group, author types.JID, info *types.GroupInfo) bool {
-	if info == nil || info.JID != group || info.Suspended || info.IsParent || !info.LinkedParentJID.IsEmpty() ||
-		info.IsDefaultSubGroup || info.IsIncognito || info.ParticipantCount != 0 && info.ParticipantCount != len(info.Participants) {
+	if !completeGroup(group, info) {
 		return false
 	}
 	var admin, other bool

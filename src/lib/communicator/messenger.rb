@@ -293,8 +293,7 @@ module Communicator
     def send_voice(chat, note, token, reply_to: nil)
       raise Failure.new(:unsupported) if reply_to
       raise Failure.new(:recording) unless note.is_a?(VoiceNote) && note.valid?
-      with_upload_data(note.bytes) do |encoded|
-        fields = { "data" => encoded }
+      with_upload_fields(note.bytes) do |fields|
         fields["media_kind"] = "audio" if note.kind == :audio
         query(:send_voice, "send_voice", chat, token, fields).fetch("id")
       end
@@ -314,7 +313,10 @@ module Communicator
     end
 
     def voice(chat, item, token)
-      media(chat, item, token) { |result| DownloadedFile.decode_bytes(result["data"]) }
+      raise Failure.new(:unavailable) unless item.voice_seconds
+      download_voice(item, token, "data") do |transfer, decode|
+        media(chat, item, token, transfer: transfer, &decode)
+      end
     end
 
     def read(chat, id, token)

@@ -1,11 +1,13 @@
 module Communicator
   class WhatsApp
     include BridgeMessages
+    include WhatsAppGroups
 
     RECOVERY_RESULTS = { "pending" => :start, "failed" => :service, "empty" => :empty, "partial" => :partial }.freeze
 
     attr_reader :recovery, :account
     PartialRead = Data.define(:remaining)
+    ChatActivity = Data.define(:key, :expires, :typing, :recording)
 
     EmptyHistory = Data.define(:can_request, :reminder, :can_recover_unread, :chat, :read_token) do
       def inspect = "#<WhatsApp::EmptyHistory>"
@@ -37,7 +39,10 @@ module Communicator
     def voice_available?(chat, invitation)
       return false unless @voice_codec && CallAudio.available? && @account && chat && chat.account == @account
       return false unless chat.writable?
-      return @voice_chats&.fetch(chat.id, nil) == (chat.group ? :group : :private) unless invitation
+      unless invitation
+        expected = chat.group ? (chat.group_call_ref || :group) : :private
+        return @voice_chats&.fetch(chat.id, nil) == expected
+      end
       invitation.incoming? && invitation.belongs_to?(@account) && !!invitation.group == !!chat.group &&
         invitation.voice_offer? && invitation.chat == chat.id && invitation.id.match?(/\A[0-9a-f]{32}\z/)
     end
@@ -111,6 +116,8 @@ module Communicator
         @desktop = hello["desktop"] == true && Communicator.binary_target.start_with?("windows-")
         @voice_codec = hello["voice_call"] == "pcm48"
         @group_dial = hello["voice_group_dial"] == true
+      @group_join = hello["voice_group_join"] == true
+        @group_management = hello["group_management"] == true
         true
       end
     end
@@ -217,9 +224,11 @@ module Communicator
       request["chat"] = identifier(active.last) if @account && active&.first(2) == ["whatsapp", @account.id]
       page = @pipe.call(request, token)
       @account = DirectAccount.for_session(@account, "whatsapp", identifier(page["account"]))
-      @typing_key = nil
+      activity = nil
       desktop_chats = {}
       voice_chats = {}
+      presence_chats = {}
+      muted_mentions = {}
       empty_histories = {}
       chats = rows(page).map do |row|
         id = identifier(row["id"])
@@ -228,19 +237,29 @@ module Communicator
         reminder = row["marked_unread"] == true
         recover = row["can_recover_unread"] == true && row["group"] == true && !reminder && unread.positive?
         desktop_chats[id] = true if @desktop && row["desktop_chat"] == true
-        if @voice_codec && row["voice_chat"] == true
+        presence_chats[id] = row["can_observe"] == true && row["self_chat"] != true && row["group"] != true
+        join_ref = nil
+        if @voice_codec && @group_join && row["group"] == true && row.key?("voice_join")
+          ref = row["voice_join"]
+          raise Failure.new(:format) unless ref.is_a?(String) && ref.match?(/\A[0-9a-f]{32}\z/)
+          voice_chats[id] = join_ref = ref.dup.freeze
+        elsif @voice_codec && row["voice_chat"] == true
           if row["group"] == true
             voice_chats[id] = :group if @group_dial
           else
             voice_chats[id] = :private
           end
         end
-        if id == request["chat"] && row["typing"] == true
-          @typing_key = active
-          @typing_until = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+        if id == request["chat"] && (row["typing"] == true || row["recording"] == true)
+          activity = ChatActivity.new(active, Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5,
+            row["typing"] == true, row["recording"] == true)
         end
         title = contact(row["title"])
         incoming = row["preview"] && identifier(row["preview"])
+        if row["mention_verified"] == true && row["notice_kind"] == "mention" && row["group"] == true &&
+            row["muted"] == true && row["last_mine"] == false && incoming && unread.positive? && !reminder
+          muted_mentions[id] = incoming
+        end
         states = id == request["chat"] && row["states"] ? message_states(row["states"]) : nil
         revision = row["revision"].is_a?(Integer) ? row["revision"] : nil
         mine = row["last_mine"] == true ? true : (incoming || row["last_mine"] == false ? false : nil)
@@ -248,7 +267,7 @@ module Communicator
           row["readonly"] == true || title.empty?, mine ? state(row["last_status"]) : nil,
           row["group"] == true, revision, states, contact(row["last_sender"]), mine,
           [true, false].include?(row["pinned"]) ? row["pinned"] : nil,
-          MediaLabels.preview_text(row["preview_text"], row["preview_kind"]), NotificationPreferences.bridge_kind(row), false, reminder)
+          MediaLabels.preview_text(row["preview_text"], row["preview_kind"]), NotificationPreferences.bridge_kind(row), false, reminder, nil, join_ref)
         handle = row["empty_read_token"]
         read_token = if unread.positive? && mine.nil? && handle.is_a?(String) &&
             handle.ascii_only? && handle.match?(/\A[A-Z2-7]{26}\z/)
@@ -259,8 +278,11 @@ module Communicator
         end
         chat
       end
+      @activity = activity
       @desktop_chats = desktop_chats.freeze
       @voice_chats = voice_chats.freeze
+      @presence_chats = presence_chats.freeze
+      @muted_mentions = muted_mentions.freeze
       @empty_histories = empty_histories.freeze
       update_recovery(page)
       Snapshot.new(chats.uniq(&:key), [], page["more"] == true, reaction_events(page, chats))
@@ -357,14 +379,48 @@ module Communicator
       end
     end
 
-    def typing?(chat)
-      @typing_key == chat.key && Process.clock_gettime(Process::CLOCK_MONOTONIC) < @typing_until
+    def muted_mention?(chat)
+      chat.account == @account && chat.group && chat.notice_kind == "mention" && chat.new_incoming? &&
+        chat.preview && @muted_mentions&.[](chat.id) == chat.preview
     end
 
-    def typing(chat, token, cancel: false)
+    def presence_available?(chat)
+      chat.account == @account && !chat.group && chat.writable? && @presence_chats&.[](chat.id) == true
+    end
+
+    def verify_presence_target(chat, token)
+      raise Failure.new(:unsupported) unless verify_schedule_target(chat, token)["can_observe"] == true
+      true
+    end
+
+    def contact_online?(chat, token, stop: false)
+      # A restored schedule can refer to a chat outside the current page.
+      # The bridge validates the account and peer again before subscribing.
+      raise Failure.new(:unsupported) if chat.group || !stop && (!chat.writable? || @presence_chats&.[](chat.id) == false)
+      result = query(:presence, "presence", chat, token, "account" => identifier(@account.id), "value" => !stop)
+      raise Failure.new(:format) unless result["ok"] == true && [true, false].include?(result["online"])
+      result["online"]
+    end
+
+    def typing?(chat)
+      recent_activity(chat)&.typing
+    end
+
+    def recording_voice?(chat)
+      recent_activity(chat)&.recording
+    end
+
+    private def recent_activity(chat)
+      state = @activity
+      state if state && state.key == chat.key && Process.clock_gettime(Process::CLOCK_MONOTONIC) < state.expires
+    end
+
+    def typing(chat, token, cancel: false, recording: false)
       raise Failure.new(:readonly) if chat.readonly
       raise Failure.new(:unavailable) unless @account && @account == chat.account
-      @pipe.call({ "op" => "typing", "chat" => identifier(chat.id), "value" => !cancel }, token, timeout: 4)
+      request = { "op" => recording ? "recording" : "typing", "chat" => identifier(chat.id), "value" => !cancel }
+      request["account"] = identifier(@account.id) if recording
+      @pipe.call(request, token, timeout: 4)
     end
 
     def search_contacts(query, token)
@@ -440,7 +496,7 @@ module Communicator
         next if busy
         fetch = VoiceFetch.new(timeout: 12) do |token|
           @log.track(:voice, source: :prefetch, network: "whatsapp") do
-            fetch_voice(chat, chat.preview, token, prefetch: true)
+            fetch_voice_preview(chat, chat.preview, token)
           end
         end
         evicted = @prefetched.size >= PREFETCH_COUNT
@@ -487,7 +543,12 @@ module Communicator
       report_expired_voice(expired)
       bytes = prefetched_voice(task, chat, item, token) if task
       return bytes if bytes
-      fetch_voice(chat, item.id, token)
+      download_voice(item, token, "audio") do |transfer, decode|
+        request = { "op" => "voice", "chat" => identifier(chat.id), "id" => identifier(item.id) }
+        request["transfer"] = transfer if transfer
+        result = @pipe.call(request, token, timeout: transfer ? AttachmentTransfer::PIPE_TIMEOUT : 35)
+        with_media_response(result, item.id, token, &decode)
+      end
     end
 
     private def prefetched_voice(task, chat, item, token)
@@ -515,18 +576,15 @@ module Communicator
       Secrets.erase(bytes) unless accepted
     end
 
-    private def fetch_voice(chat, id, token, prefetch: false)
-      request = { "op" => "voice", "chat" => identifier(chat.id), "id" => identifier(id) }
-      request["value"] = true if prefetch
-      result = @pipe.call(request, token, timeout: prefetch ? 10 : 35)
+    private def fetch_voice_preview(chat, id, token)
+      request = { "op" => "voice", "chat" => identifier(chat.id), "id" => identifier(id), "value" => true }
+      result = @pipe.call(request, token, timeout: 10)
       with_media_response(result, id, token) do |frame|
-        if prefetch
-          raise Failure.new(:media_mismatch) unless frame["time"] == chat.time.to_i
-          audio = frame["audio"]
-          raise Failure.new(:format) unless audio.is_a?(String) && audio.bytesize <= ((PREFETCH_BYTES + 2) / 3) * 4
-        end
-        bytes = DownloadedFile.decode_bytes(frame["audio"])
-        if prefetch && (bytes.bytesize > PREFETCH_BYTES || !DownloadedFile.ogg_opus?(bytes))
+        raise Failure.new(:media_mismatch) unless frame["time"] == chat.time.to_i
+        audio = frame["audio"]
+        raise Failure.new(:format) unless audio.is_a?(String) && audio.bytesize <= ((PREFETCH_BYTES + 2) / 3) * 4
+        bytes = DownloadedFile.decode_bytes(audio)
+        if bytes.bytesize > PREFETCH_BYTES || !DownloadedFile.ogg_opus?(bytes)
           Secrets.erase(bytes)
           raise Failure.new(:format)
         end
@@ -541,6 +599,12 @@ module Communicator
     def read_empty(chat, expected, token)
       raise Failure.new(:unavailable) unless current_empty_read?(chat, expected)
       query(:receipt, "read_empty", chat, token, "id" => expected.read_token)
+    end
+
+    def voice_played(chat, message, token)
+      raise Failure.new(:unavailable) if message.mine || message.deleted || !message.voice_seconds
+      result = query(:receipt, "played", chat, token, "account" => identifier(chat.account.id), "id" => identifier(message.id))
+      result["sent"] == true
     end
 
     def read_message(chat, message, token)
@@ -597,6 +661,7 @@ module Communicator
     end
 
     def chat_request(payload, token, _step)
+      return @pipe.call(payload, token, timeout: 9) if payload["op"] == "presence"
       return @pipe.call(payload, token, timeout: 18) if payload["op"] == "delete"
       %w[forward album].include?(payload["op"]) ? @pipe.call(payload, token, timeout: AttachmentTransfer::PIPE_TIMEOUT) : @pipe.call(payload, token)
     end

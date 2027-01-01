@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -491,21 +492,48 @@ func mediaTestFile(t *testing.T, data []byte) *os.File {
 	return file
 }
 
+func TestEGKRecordingDurationBounds(t *testing.T) {
+	for _, ptt := range []bool{false, true} {
+		data := mockVoice()
+		last := bytes.LastIndex(data, []byte("OggS"))
+		for _, seconds := range []uint64{901, 3601, 86401, 604801, math.MaxInt32} {
+			binary.LittleEndian.PutUint64(data[last+6:], seconds*48000)
+			if got := recordingSeconds(bytes.NewReader(data), ptt); uint64(got) != seconds {
+				t.Fatal("wrong Opus duration", seconds, got)
+			}
+			if got := audioSeconds(seconds*1000, 1000, ptt); uint64(got) != seconds {
+				t.Fatal("wrong LightSpeed duration", seconds, got)
+			}
+		}
+		for _, samples := range []uint64{0, math.MaxInt32*48000 + 1, math.MaxUint64} {
+			binary.LittleEndian.PutUint64(data[last+6:], samples)
+			if recordingSeconds(bytes.NewReader(data), ptt) != 0 {
+				t.Fatal("invalid duration", samples)
+			}
+		}
+	}
+	if (apiAttachment{Kind: kindAudio, AudioSeconds: math.MaxUint32}).audioDuration() != 0 {
+		t.Fatal("out-of-range attachment duration")
+	}
+}
+
 func TestEGKRecordingPresentation(t *testing.T) {
 	for _, tt := range []struct {
 		request, kind, name string
 		ptt                 bool
-		seconds             int
+		base, seconds       int
 	}{
-		{"", "voice", "voice.ogg", true, 58},
-		{"audio", "audio", "audio.ogg", false, 57},
+		{"", "voice", "voice.ogg", true, 57, 58},
+		{"audio", "audio", "audio.ogg", false, 57, 57},
+		{"", "voice", "voice.ogg", true, 604801, 604802},
+		{"audio", "audio", "audio.ogg", false, 604801, 604801},
 	} {
 		t.Run(tt.kind, func(t *testing.T) {
 			data := mockVoice()
 			data[37] = 2
 			last := bytes.LastIndex(data, []byte("OggS"))
-			binary.LittleEndian.PutUint64(data[last+6:], 57*48000+19200)
-			f, err := prepareRecording(t.Context(), tt.request, data)
+			binary.LittleEndian.PutUint64(data[last+6:], uint64(tt.base)*48000+19200)
+			f, err := prepareRecording(t.Context(), tt.request, data, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -540,7 +568,7 @@ func TestEGKRecordingPresentation(t *testing.T) {
 					t.Fatal("lost recording type or download", mid, err)
 				}
 				media := msg["media"].(Fields)
-				if media["kind"] != tt.kind || media["seconds"] != tt.seconds {
+				if media["kind"] != tt.kind || media["seconds"] != tt.seconds || tt.ptt && msg["duration"] != tt.seconds {
 					t.Fatal("lost recording metadata", mid, media)
 				}
 				if selection, err := c.selectMedia("20", mid, msg["media_token"].(string)); err != nil || selection.downloadName("audio/ogg") != "Messenger.ogg" {
@@ -559,8 +587,66 @@ func TestEGKRecordingPresentation(t *testing.T) {
 		})
 	}
 	for _, bad := range []string{"", "audio", "video"} {
-		if _, err := prepareRecording(t.Context(), bad, []byte("not Opus")); !errors.Is(err, ErrMediaInput) {
+		if _, err := prepareRecording(t.Context(), bad, []byte("not Opus"), nil); !errors.Is(err, ErrMediaInput) {
 			t.Fatal("accepted invalid recording")
+		}
+	}
+}
+
+func TestEGKLargeRecording(t *testing.T) {
+	data := mockVoice()
+	offset := bytes.LastIndex(data, []byte("OggS"))
+	last := bytes.Clone(data[offset:])
+	data = data[:offset]
+	page := make([]byte, 28+240)
+	copy(page, "OggS")
+	page[26], page[27] = 1, 240
+	index := uint32(2)
+	for len(data) <= mediaBytes {
+		binary.LittleEndian.PutUint32(page[18:], index)
+		data = append(data, page...)
+		index++
+	}
+	binary.LittleEndian.PutUint32(last[18:], index)
+	binary.LittleEndian.PutUint64(last[6:], 3601*48000)
+	data = append(data, last...)
+	if _, err := prepareRecording(t.Context(), "", data, nil); !errors.Is(err, ErrMediaInput) {
+		t.Fatal("accepted oversized inline frame")
+	}
+	for _, kind := range []string{"", "audio"} {
+		f, err := prepareRecording(t.Context(), kind, nil, mediaTestFile(t, data))
+		if err != nil || f.stream == nil || f.stream.Size() != int64(len(data)) || f.ptt != (kind == "") || f.audioSeconds != 3601 {
+			t.Fatal("large recording transfer", err)
+		}
+		client := &http.Client{Transport: testMediaHandler(func(req *http.Request) (*http.Response, error) {
+			parts, err := req.MultipartReader()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.ptt {
+				flag, err := parts.NextPart()
+				if err != nil || flag.FormName() != "voice_clip" {
+					t.Fatal("lost voice flag")
+				}
+				if value, err := io.ReadAll(flag); err != nil || string(value) != "true" {
+					t.Fatal("invalid voice flag")
+				}
+			}
+			part, err := parts.NextPart()
+			if err != nil || part.FormName() != "farr" || part.FileName() != f.filename {
+				t.Fatal("wrong Mercury file")
+			}
+			hash := sha256.New()
+			if n, err := io.Copy(hash, part); err != nil || n != int64(len(data)) || sha256.Sum256(data) != [32]byte(hash.Sum(nil)) {
+				t.Fatal("wrong Mercury payload")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"payload":{"metadata":[{"audio_id":42}]}}`))}, nil
+		})}
+		if id, err := sendMercuryFile(t.Context(), client, http.Header{"Cookie": {"synthetic"}}, "demo", f); err != nil || id != 42 {
+			t.Fatal("streaming audio upload failed", err)
+		}
+		if _, err := prepareRecording(t.Context(), kind, nil, mediaTestFile(t, data[:len(data)-1])); !errors.Is(err, ErrMediaInput) {
+			t.Fatal("accepted truncated recording")
 		}
 	}
 }

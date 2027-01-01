@@ -136,7 +136,11 @@ module Communicator
     end
 
     def notice_block(chat, kind)
-      return :muted if chat.muted
+      if chat.muted
+        client = thread_source(chat.key) if @wa_muted_mentions && kind == "mention" && chat.account.network == "whatsapp"
+        return :muted unless client.is_a?(WhatsApp)
+        return :unverified_mention unless client.muted_mention?(chat)
+      end
       return :disabled unless @notifications.allow?(chat.account.network, kind)
       return :hidden if @inbox.hidden?(chat.key)
       :silent if chat.notice_silent && !%w[typing reaction group_reaction].include?(kind)

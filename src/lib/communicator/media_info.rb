@@ -16,6 +16,7 @@ module Communicator
   end
 
   class MediaInfo < Data.define(:kind, :name, :bytes, :seconds, :count)
+    MAX_SECONDS = (1 << 31) - 1
     TYPES = %w[document photo video audio voice video_note animation sticker file].freeze
     TELEGRAM_TYPES = {
       "messageDocument" => %w[document document],
@@ -33,8 +34,12 @@ module Communicator
       name = nil unless name.is_a?(String) && name.size.between?(1, 200) &&
         name.valid_encoding? && !name.match?(%r{[[:cntrl:]\\/:*?"<>|\p{Cf}]}) && !%w[. ..].include?(name.strip)
       bytes = nil unless bytes.is_a?(Integer) && bytes.between?(1, (1 << 53) - 1)
-      seconds = nil unless seconds.is_a?(Numeric) && seconds.between?(1, 604_800)
+      seconds = nil unless seconds.is_a?(Numeric) && seconds.between?(1, MAX_SECONDS)
       new(kind, name&.strip, bytes, seconds&.to_i, 1)
+    end
+
+    def self.voice_duration(seconds)
+      seconds if seconds.is_a?(Integer) && seconds.between?(0, MAX_SECONDS)
     end
 
     def self.whatsapp(row)

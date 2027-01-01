@@ -234,16 +234,25 @@ class MediaWorkflowTest
     end
   end
 
-  def test_track_action_keeps_large_documents_as_files
-    add_preview("Music.mp3", @audio)
-    @pipe.messages.last["media"]["bytes"] = DownloadedFile::PREVIEW_BYTES + 1
-    @screen.define_singleton_method(:attachment_directory) { nil }
+  def test_large_audio_document_can_be_previewed_without_becoming_a_native_track
+    data = "\xff\xfb\x90\x64".b + "x" * Document::MAX_BYTES
+    add_preview("Music.mp3", data)
+    enable_playback(@screen)
+    path = nil
     in_thread do |_, _, files|
-      refute_includes files.options_menu.options.keys, "Odtwórz audio"
-      files.trigger(:select)
+      files.gesture(:key_space)
       refute @pipe.requests.any? { |request| request["op"] == "download" }
-      assert_includes @hub.diagnostics.report, "point=media_folder"
+      Form.steps << proc do |preview|
+        player = preview.fields.first
+        assert player.playing?
+        path = player.file
+        assert_equal data, File.binread(path)
+        preview.cancel_button.press
+      end
+      files.options_menu.choose(/^Odtwórz audio$/)
+      assert_empty Form.steps
     end
+    refute File.exist?(File.dirname(path))
   end
 
   def test_track_space_does_not_convert_a_whatsapp_mp3_document_to_native_audio

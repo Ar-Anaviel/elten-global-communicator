@@ -5,7 +5,7 @@ module Communicator
   class BridgePipe
     include VoiceChannel
     REQUEST_LIMIT = 64 * 1024
-    TEXT_OPERATIONS = %w[send edit start_chat forward].freeze
+    TEXT_OPERATIONS = %w[send edit start_chat forward group_change].freeze
     RESPONSE_LIMIT = 12 * 1024 * 1024
     CHUNK = 64 * 1024
     ERRORS = %i[offline timeout expired format busy unavailable readonly uncertain service unsupported denied storage
@@ -66,7 +66,7 @@ module Communicator
         return if voice && action == "audio"
         return unless context&.log&.active_context?(context)
         kind = OPERATIONS.fetch(op, :other)
-        quiet = %w[status receive poll typing].include?(op) || (voice && action == "poll") ||
+        quiet = %w[status receive poll typing recording presence].include?(op) || (voice && action == "poll") ||
           (context.background && op == "snapshot")
         if network == "telegram" && op == "send" && query
           type = query["@type"]
@@ -101,6 +101,12 @@ module Communicator
       def received(time)
         @fields[:ipc_first_ms] ||= elapsed(@since, time)
         @fields[:ipc_reads] += 1
+      end
+
+      def read_result(code)
+        return unless @network == "messenger" && %i[read read_message].include?(@fields[:ipc_action])
+        reason = DiagnosticTrace::ENUMS.fetch(:read_reason).find { |item| item.to_s == code }
+        @fields[:read_reason] = reason if reason
       end
 
       def report(time, result = nil, error: nil, abandoned: false, late: false)
@@ -162,7 +168,7 @@ module Communicator
       raise Failure.new(:timeout) unless timeout.is_a?(Numeric) && timeout.finite? && timeout.positive?
       deadline = now + timeout
       line = encode(payload)
-      sending = %w[edit react delete forward start_chat pin document album send_voice send_poll].include?(payload["op"]) || (payload["op"] == "send" &&
+      sending = %w[edit react delete forward start_chat group_change pin document album send_voice send_poll].include?(payload["op"]) || (payload["op"] == "send" &&
         (!payload.key?("query") || %w[sendMessage sendMessageAlbum forwardMessages editMessageText deleteMessages addMessageReaction removeMessageReaction toggleChatIsPinned].include?(payload.dig("query", "@type"))))
       job = Request.new(line, deadline, sending, Queue.new, false, token)
       job.album_size = payload["items"].size if payload["op"] == "album" && payload["items"].is_a?(Array)
@@ -203,7 +209,7 @@ module Communicator
         next unless result
         raise result if result.is_a?(Failure)
         raise Failure.new(result) if result.is_a?(Symbol)
-        enable_voice_channel(payload, result) if voice && %w[dial dial_group accept].include?(payload["action"])
+        enable_voice_channel(payload, result) if voice && %w[dial dial_group join_group accept].include?(payload["action"])
         return result
       end
     rescue StandardError => e
@@ -299,7 +305,7 @@ module Communicator
     end
 
     def sensitive?(payload)
-      %w[credentials code restore_history pair voice_call send_voice send_poll document album download voice media receive].include?(payload["op"]) ||
+      %w[credentials code restore_history pair voice_call send_voice send_poll document album download voice media receive group_change].include?(payload["op"]) ||
         (TEXT_OPERATIONS.include?(payload["op"]) && payload.key?("text")) ||
         (payload["op"] == "send" && payload["query"].is_a?(Hash) && AUTH_QUERIES.include?(payload.dig("query", "@type")))
     end
@@ -458,6 +464,7 @@ module Communicator
       if trace
         trace.stage(:reply, now)
         trace.media = response.delete("media_trace")
+        trace.read_result(response["read_reason"]) if response.key?("read_reason")
         trace.fields[:ipc_retry] = true if response["retry"] == true
       end
       if job.draining? && now >= job.deadline

@@ -46,6 +46,7 @@ module Communicator
       media = part&.media
       return unless media.is_a?(DownloadableMedia)
       return :audio if audio_part?(part)
+      return :audio if %w[document file].include?(media.kind) && DownloadedFile.audio_name?(media.name)
       DownloadedFile.preview_kind(media.name, media.bytes, media.kind)
     end
 
@@ -69,7 +70,7 @@ module Communicator
       return if @view.telegram?(@chat) &&
         !media_consent(step, Language.text("Preview the attachment? Telegram may create a temporary file. EGK may keep a copy according to your media storage settings."))
       file = fetch_attachment(item, part, playback: kind == :audio)
-      track = kind == :audio && audio_part?(part) && file.preview_kind != :audio
+      track = kind == :audio && attachment_preview_kind(part) == :audio && file.preview_kind != :audio
       unless track || file.preview_kind == kind
         media_detail(:media_validate, :media_mismatch, kind: kind, reason: :media_kind)
         raise Failure.new(:media_mismatch)

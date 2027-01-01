@@ -42,7 +42,7 @@ type voiceAttempt struct {
 }
 
 func (q request) startsVoiceCall() bool {
-	return q.Action == "dial" || q.Action == "dial_group" || q.Action == "accept"
+	return q.Action == "dial" || q.Action == "dial_group" || q.Action == "accept" || q.Action == "join_group"
 }
 
 func (q request) validVoiceCall() bool {
@@ -54,7 +54,7 @@ func (q request) validVoiceCall() bool {
 	case "dial", "dial_group":
 		base.Chat = q.Chat
 		return q == base && validID(q.Chat)
-	case "accept":
+	case "accept", "join_group":
 		base.Chat, base.ID = q.Chat, q.ID
 		return q == base && validID(q.Chat) && callToken.MatchString(q.ID)
 	case "poll", "end":
@@ -68,8 +68,8 @@ func (q request) validVoiceCall() bool {
 }
 
 // s.mu is held. A private conversation already identified by a LID needs
-// no phone lookup. Never dial an arbitrary number supplied by the UI.
-func (s *session) voicePeer(account, chat string) types.JID {
+// no phone lookup. Never use an arbitrary number supplied by the UI.
+func (s *session) privatePeer(account, chat string) types.JID {
 	t := s.book.chats[chat]
 	if s.phase != "ready" || s.account != account || s.stopping.Load() || t == nil || t.ID != chat ||
 		!user(t.chat) || t.archived || t.ReadOnly || t.privateHistory || s.client == nil || s.client.Store == nil ||
@@ -162,14 +162,14 @@ func (s *session) startVoiceCall(q request) response {
 		v.mu.Unlock()
 		return fail("busy")
 	}
-	a := &voiceAttempt{ticket: q.Ticket, started: time.Now(), incoming: q.Action == "accept"}
+	a := &voiceAttempt{ticket: q.Ticket, started: time.Now(), incoming: q.Action == "accept" || q.Action == "join_group"}
 	v.active = a
 	v.mu.Unlock()
 	var link voiceLink
 	switch q.Action {
 	case "dial":
 		s.mu.Lock()
-		peer := s.voicePeer(q.Account, q.Chat)
+		peer := s.privatePeer(q.Account, q.Chat)
 		s.mu.Unlock()
 		if !peer.IsEmpty() {
 			ctx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
@@ -178,6 +178,8 @@ func (s *session) startVoiceCall(q request) response {
 		}
 	case "dial_group":
 		link = s.dialVoiceGroup(q, a)
+	case "join_group":
+		link = s.joinVoiceGroup(q, a)
 	case "accept":
 		link = s.answerVoice(q, a)
 	}
@@ -194,7 +196,7 @@ func (s *session) startVoiceCall(q request) response {
 			link.stop(true)
 		}
 		a.pcm.Close()
-		if q.Action == "dial_group" && link == nil {
+		if (q.Action == "dial_group" || q.Action == "join_group") && link == nil {
 			return fail("group_unavailable")
 		}
 		return fail("unavailable")

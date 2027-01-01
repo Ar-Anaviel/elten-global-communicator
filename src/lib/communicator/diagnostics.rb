@@ -7,7 +7,7 @@ module Communicator
     STORAGE_RETRY_MS = 5_000
     RETAINED_LIMIT = 24
     BACKGROUND = %i[poll wa_sync ms_sync].freeze
-    ACTIONS = %i[reply edit react delete_message delete_message_scopes forward document album download save_attachment video_playback audio_playback record_voice prepare_voice send_voice send_poll
+    ACTIONS = %i[reply edit react delete_message delete_message_scopes forward document album download save_attachment video_playback audio_playback record_voice prepare_voice send_voice send_poll presence
       first_message mute pin wa_older wa_recover_unread wa_recovery wa_cache wa_closing ms_closing td_closing session].freeze
     PROGRESS = %i[start ok ready ms_fresh ms_local incoming_voice incoming_video waiting_invitation preparing_offer sending_join
       join_sent joined media_connected peer_ringing].freeze
@@ -15,14 +15,14 @@ module Communicator
     # Keep recent failures available in memory when the profile cannot be written.
     CALL_STAGES = %i[wa_dial wa_answer wa_call_audio wa_call_text wa_call_end
       ms_incoming ms_dial ms_answer ms_setup ms_call_audio ms_call_end].freeze
-    STAGES = %i[action detail probe authorization manual discovery listener registration browser consent
+    STAGES = %i[action detail probe authorization manual discovery listener registration browser consent presence schedule_target
       callback exchange accounts selection chats chat history message_info mute pin wa_bridge wa_save wa_forget wa_restore wa_code wa_wait wa_sync wa_logout contacts first_message voice document reply edit react receipt refresh poll
       record_voice prepare_voice send_voice send_poll album download save_attachment video_playback audio_playback calls ringtone reject_call forward delete_message delete_message_scopes
       wa_paired wa_reconnect wa_checkpoint wa_recovery wa_older wa_recover_unread wa_cache session credentials internal environment pkce
       ms_bridge ms_keys ms_login ms_resume ms_confirm ms_sync ms_restore ms_forget ms_closing wa_closing
       td_bridge td_workspace td_start td_initial td_profile td_parameters td_phone td_email td_email_code
       td_code td_password td_other_device td_ready td_closing td_closed td_logout td_unsupported].concat(CALL_STAGES, MESSAGE_STAGES).freeze
-    RESULTS = %i[storage secret_tool binary macos_version start ok interrupted timeout offline credentials expired busy send_wait service format message_too_long
+    RESULTS = %i[storage secret_tool binary macos_version start ok interrupted timeout offline credentials expired busy send_wait service format message_too_long join_unavailable schedule_storage schedule_full schedule_time
       unavailable readonly uncertain unsupported unsafe denied browser listener invalid_callback invalid_code rate_limited encryption history_pin browser_required
       account_suspended sms_unavailable
       history_missing history_unavailable history_exhausted history_failed
@@ -31,8 +31,9 @@ module Communicator
       call_failed call_declined call_missed group_changed group_unavailable control_lost frames_lost capture_changed cleanup_failed cleanup_slow filter_unavailable
       connection_cleanup_failed
       ms_cached ms_pin ms_local ms_fresh
+      ms_read_changed ms_read_activity ms_read_sender ms_read_system ms_read_failed
       incoming_voice incoming_video waiting_invitation preparing_offer sending_join join_sent joined media_connected peer_ringing
-      recording recording_empty recording_format recording_read recording_encode recording_large recording_long voice_output voice_call voice_encryption
+      recording recording_empty recording_format recording_read recording_encode voice_output voice_call voice_encryption
       audio video_no_audio video_start_failed
       media_host media_network media_response media_missing media_phone media_request media_mismatch media_storage media_kind_unsupported mention_edit
       album_partial album_limit caption_unsupported caption_omitted caption_unconfirmed

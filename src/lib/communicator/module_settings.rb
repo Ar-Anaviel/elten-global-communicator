@@ -90,6 +90,7 @@ module Communicator
       watch(@wa_auto, :wa_auto, "whatsapp")
       watch(@wa_prefetch, :whatsapp_voice_prefetch, "whatsapp")
       watch(@wa_typing, :wa_typing, "whatsapp")
+      watch(@wa_muted_mentions, :wa_muted_mentions, "whatsapp")
       watch(@ms_auto, :ms_auto, "messenger")
       @modules.each do |network, page|
         watch(page[:enabled], :enabled, network, refresh: true)
@@ -111,7 +112,7 @@ module Communicator
       @message_order = choice(Language.text("Message order in conversations"), @hub.newest_first? ? 0 : 1,
         [Language.text("Newest first"), Language.text("Oldest first")])
       @thread_updates = choice(Language.text("Announcements in an open conversation"), NotificationPreferences::THREAD_UPDATES.index(@hub.thread_updates),
-        [Language.text("No announcements"), Language.text("New messages only"), Language.text("New messages, reactions and typing indicators")])
+        [Language.text("No announcements"), Language.text("New messages only"), Language.text("New messages, reactions, typing and voice recording indicators")])
       @privacy = choice(Language.text("Notification content for all messaging services"), @hub.previews.empty?,
         [Language.text("Read out the full notification, for example WhatsApp, Justyna, I'll pop round on Saturday"),
           Language.text("Keep notification details private, for example WhatsApp, new message")])
@@ -124,7 +125,8 @@ module Communicator
           Language.text("When no transcript is available"), Language.text("Always")])
       @wa_auto = CheckBox.new(Language.text("Resume the WhatsApp session when Elten starts and after a connection loss"), checked: @hub.wa_auto)
       @ms_auto = CheckBox.new(Language.text("Resume the Messenger session when Elten starts and after a connection loss"), checked: @hub.ms_auto)
-      @wa_typing = CheckBox.new(Language.text("Let others know when I am typing in WhatsApp"), checked: @hub.wa_typing)
+      @wa_typing = CheckBox.new(Language.text("Let others know when I am typing or recording a voice message in WhatsApp"), checked: @hub.wa_typing)
+      @wa_muted_mentions = CheckBox.new(Language.text("Notify me when someone mentions me in a muted WhatsApp group"), checked: @hub.wa_muted_mentions)
       @wa_prefetch = CheckBox.new(Language.text("Download new WhatsApp voice messages into memory in the background without playing them"), checked: @hub.whatsapp_voice_prefetch)
       @sound_settings = SoundSettings.new(@host, @hub.sounds, context: @form_trace) { @form.focus if Communicator.foreground? }
       @modules = NETWORKS.to_h { |key, name| [key, network_fields(key, name)] }
@@ -248,7 +250,7 @@ module Communicator
       kinds = NotificationPreferences.available(key, beeper: via_beeper?(key))
       if page[:kinds] != kinds
         page[:kinds] = kinds
-        list = ListBox.new(kinds.map { |kind| NotificationPreferences.label(kind) },
+        list = ListBox.new(kinds.map { |kind| NotificationPreferences.label(kind, network: key) },
           header: Language.text("Notification types"), keys: kinds, index: 0, flags: ListBox::Flags::MultiSelection, quiet: true)
         list.select_multiselection_indices(kinds.each_index.select { |index| page[:selected].include?(kinds[index]) })
         list.on(:multiselection_changed) do
@@ -265,6 +267,7 @@ module Communicator
       kind = kinds[list.index]
       fields.concat(@sound_settings.for_kind(key, kind)) if page[:selected].include?(kind)
       selected = kinds & page[:selected]
+      fields << @wa_muted_mentions if key == "whatsapp" && !via_beeper?(key) && selected.include?("mention")
       if selected.include?("ring")
         fields << page[:group_calls] if %w[whatsapp messenger].include?(key)
         fields << page[:foreground]
@@ -476,6 +479,7 @@ module Communicator
       state[:custom_without_theme] = @sound_settings.custom_option.checked
       state[:voice_autoplay] = Hub::VOICE_MODES.fetch(@voice_autoplay.index)
       state[:whatsapp_voice_prefetch] = @wa_prefetch.checked
+      state[:wa_muted_mentions] = @wa_muted_mentions.checked
       state[:media_storage] = media_storage_values
       state[:transcription] = { "engine" => Whisper::ENGINES.fetch(@engine.index), "size" => Whisper::SIZES.fetch(@model.index),
         "language" => Whisper::LANGUAGES.fetch(@language.index), "enter" => @enter_transcript.checked, "inline" => @inline_transcript.checked }
@@ -560,6 +564,7 @@ module Communicator
           wa_auto: state[:wa_auto], ms_auto: state[:ms_auto], wa_typing: state[:wa_typing], sounds: saved_sounds,
           voice_autoplay: state[:voice_autoplay],
           whatsapp_voice_prefetch: state[:whatsapp_voice_prefetch],
+          wa_muted_mentions: state[:wa_muted_mentions],
           transcription: state[:transcription], media_storage: state[:media_storage],
           unread_sound: state[:unread_sound], show_changes: state[:show_changes], voice_output: output)
       end

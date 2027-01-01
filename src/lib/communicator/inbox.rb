@@ -15,7 +15,7 @@ module Communicator
     end
   end
 
-  VERSION = "0.6.60"
+  VERSION = "0.6.61"
 
   def self.mac?
     ::Programs.platform_target == "osx-arm64"
@@ -530,7 +530,8 @@ module Communicator
         @seen[chat.key] = [chat.preview, chat.time]
         account = chat.key.first(2)
         latest[account] = chat.time unless latest[account] && latest[account] >= chat.time
-        next if chat.muted || !chat.new_incoming? || !chat.preview
+        next if !chat.new_incoming? || !chat.preview
+        next if chat.muted && !(block_given? && yield(chat))
         # A new incoming message can be announced under its current group
         # policy even though drafts addressed to the old audience are invalid.
         next if changed.key?(chat.key) && !chat.same_address?(previous[chat.key])

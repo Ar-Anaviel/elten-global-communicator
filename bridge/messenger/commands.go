@@ -48,6 +48,33 @@ func validMuteSeconds(seconds uint32) bool {
 	return false
 }
 
+func (q *inboxCommand) unavailable(reason string) response {
+	result := failure("unavailable")
+	if q.Op == "read" {
+		result["read_reason"] = reason
+	}
+	return result
+}
+
+func (q *inboxCommand) readResponse(unread int, reason string, err error) response {
+	var result response
+	if err != nil {
+		if q.Single || errors.Is(err, libhermes.ErrAccount) {
+			return q.unavailable(reason)
+		}
+		result = failure("uncertain")
+	} else {
+		result = response{"ok": true, "unread": unread}
+		if !q.Single {
+			result["id"] = q.ID
+		}
+	}
+	if reason != "" {
+		result["read_reason"] = reason
+	}
+	return result
+}
+
 func (p *personalInbox) Handle(ctx context.Context, raw []byte) response {
 	arrived := time.Now()
 	var q inboxCommand
@@ -99,7 +126,14 @@ func (p *personalInbox) dispatch(ctx context.Context, q inboxCommand, selection 
 			"more": more, "reaction_events": c.DrainReactions()}
 	}
 	if q.Account == "" || q.Account != c.Owner() {
-		return failure("unavailable")
+		return q.unavailable("account_changed")
+	}
+	if q.Op == "schedule_target" {
+		title, group := c.ScheduleTarget(q.Account, q.Chat)
+		if title == "" {
+			return failure("unavailable")
+		}
+		return response{"ok": true, "account": q.Account, "chat": q.Chat, "title": title, "group": group}
 	}
 	if q.Op == "contacts" {
 		return p.recipients.search(ctx, c, &q)
@@ -117,7 +151,7 @@ func (p *personalInbox) dispatch(ctx context.Context, q inboxCommand, selection 
 		return response{"ok": true, "restored": true}
 	}
 	if q.Chat == "" || !c.Visible(q.Chat) {
-		return failure("unavailable")
+		return q.unavailable("thread_unavailable")
 	}
 	return p.chat(ctx, &q)
 }
@@ -287,19 +321,8 @@ func (p *personalInbox) chat(ctx context.Context, q *inboxCommand) (answer respo
 		}
 		err = c.Mute(ctx, q.Chat, *q.Value, time.Duration(q.Seconds)*time.Second)
 	case "read":
-		if q.Single {
-			n, e := c.Visit(ctx, q.Chat, q.ID)
-			if e != nil {
-				return failure("unavailable")
-			}
-			return response{"ok": true, "unread": n}
-		}
-		var unread int
-		unread, err = c.MarkRead(ctx, q.Chat, q.ID)
-		if err == nil {
-			return response{"ok": true, "id": q.ID, "unread": unread}
-		}
-	case "document", "album":
+		return q.readResponse(c.ReadWithReason(ctx, q.Account, q.Chat, q.ID, !q.Single))
+	case "document", "album", "send_voice":
 		start := time.Now()
 		trace := &libhermes.UploadTrace{Origin: "upload"}
 		defer func() {
@@ -337,7 +360,7 @@ func (p *personalInbox) chat(ctx context.Context, q *inboxCommand) (answer respo
 			}
 			defer file.Close()
 		}
-		q.ID, err = c.Upload(ctx, q.Chat, q.Name, q.MediaKind, q.Text, q.Data, false, file, trace)
+		q.ID, err = c.Upload(ctx, q.Chat, q.Name, q.MediaKind, q.Text, q.Data, q.Op == "send_voice", file, trace)
 		if errors.Is(err, libhermes.ErrCaptionUnsupported) {
 			return failure("caption_unsupported")
 		}
@@ -349,17 +372,6 @@ func (p *personalInbox) chat(ctx context.Context, q *inboxCommand) (answer respo
 		}
 		if errors.Is(err, libhermes.ErrMedia) {
 			return failure("media_response")
-		}
-		if err == nil && q.ID == "" {
-			return failure("uncertain")
-		}
-	case "send_voice":
-		q.ID, err = c.Upload(ctx, q.Chat, "", q.MediaKind, "", q.Data, true, nil, nil)
-		if errors.Is(err, libhermes.ErrMediaKind) {
-			return failure("media_kind_unsupported")
-		}
-		if errors.Is(err, libhermes.ErrMediaInput) {
-			return failure("format")
 		}
 		if err == nil && q.ID == "" {
 			return failure("uncertain")

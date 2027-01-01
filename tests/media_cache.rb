@@ -90,6 +90,120 @@ class MediaCacheTest < Minitest::Test
     assert_includes @log.report, "cached=true"
   end
 
+  def test_large_voice_cache_reopens_an_independent_authenticated_transfer
+    size = Document::MAX_BYTES + 1
+    @message = @message.with(attachment: DownloadableMedia.build("voice", nil, size, 8), voice_seconds: 8)
+    first = AttachmentTransfer.new
+    first.write { |out| out.write("private recording"); out.truncate(size) }
+    first.finish(size)
+    assert_same first, @cache.fetch(self, @chat, @message, @token, voice: true) { first }
+    first.close
+    copy = store.fetch(self, @chat, @message, @token, voice: true) { flunk "unexpected download" }
+    assert_instance_of AttachmentTransfer, copy
+    refute_equal first.id, copy.id
+    assert_equal size, copy.bytesize
+    assert_equal "private recording", copy.read { |input| input.read(17) }
+    saved = paths.fetch(0)
+    refute_includes File.binread(saved), "private recording"
+    File.open(saved, "r+b") do |io|
+      io.seek(-1, IO::SEEK_END)
+      byte = io.getbyte
+      io.seek(-1, IO::SEEK_END)
+      io.putc(byte ^ 1)
+    end
+    assert_equal :unavailable, assert_raises(Failure) {
+      @cache.fetch(self, @chat, @message, @token, voice: true) { raise Failure.new(:unavailable) }
+    }.reason
+    assert_empty paths
+  ensure
+    first&.close
+    copy&.close
+  end
+
+  def test_retry_releases_only_the_finished_transfer_after_player_lock
+    cleanup = TransferCleanup.new(@host.cache_path(""))
+    active = AttachmentTransfer.new(cleanup: cleanup)
+    active.write { |out| out.write("still open") }
+    active.finish(10)
+    transfer = AttachmentTransfer.new(cleanup: cleanup)
+    transfer.write { |out| out.write("voice") }
+    sound = transfer.finish(5).playback_path(".ogg")
+    transfer.define_singleton_method(:remove_payload) { raise Errno::EBUSY }
+    refute transfer.close
+    assert File.file?(File.join(File.dirname(sound), "cancel"))
+    assert cleanup.schedule?
+    refute cleanup.schedule?
+    cleanup.sweep
+    refute Dir.exist?(File.dirname(sound))
+    assert_equal "still open", active.read(&:read)
+    assert active.close
+    assert_empty Dir.children(@host.cache_path(""))
+  ensure
+    active&.close
+    cleanup&.sweep
+  end
+
+  def test_recovery_after_restart_respects_replaced_files_and_foreign_markers
+    cache = @host.cache_path("")
+    cleanup = TransferCleanup.new(cache)
+    transfer = AttachmentTransfer.new(cleanup: cleanup)
+    transfer.write { |out| out.write("voice") }
+    sound = transfer.finish(5).playback_path(".aac")
+    # Simulate the OS releasing the old lock after a crash.
+    transfer.instance_variable_get(:@lock).close
+    retained = File.join(@root, "original")
+    File.rename(sound, retained)
+    File.binwrite(sound, "other")
+    unrelated = File.join(cache, "egk-transfer-#{'f' * 32}.lock")
+    File.binwrite(unrelated, "#{'f' * 32} unrelated")
+    TransferCleanup.new(cache).sweep
+    assert_equal "other", File.binread(sound)
+    File.delete(sound)
+    File.rename(retained, sound)
+    TransferCleanup.new(cache).sweep
+    refute Dir.exist?(File.dirname(sound))
+    assert_equal "#{'f' * 32} unrelated", File.binread(unrelated)
+    assert_equal [File.basename(unrelated)], Dir.children(cache)
+  ensure
+    File.delete(sound) if sound && File.file?(sound)
+    Dir.rmdir(File.dirname(sound)) if sound && Dir.exist?(File.dirname(sound)) && Dir.empty?(File.dirname(sound))
+  end
+
+  def test_recovery_removes_interrupted_writes_but_preserves_unknown_files
+    cache = @host.cache_path("")
+    transfer = AttachmentTransfer.new(cleanup: TransferCleanup.new(cache))
+    path = transfer.write { |out| out.write("partial"); out.path }
+    transfer.instance_variable_get(:@lock).close
+    extra = File.join(File.dirname(path), "unrelated")
+    File.binwrite(extra, "retain")
+    TransferCleanup.new(cache).sweep
+    assert_equal "retain", File.binread(extra)
+    File.delete(extra)
+    TransferCleanup.new(cache).sweep
+    refute Dir.exist?(File.dirname(path))
+  ensure
+    [extra, path].compact.each { |file| File.delete(file) if File.file?(file) }
+    Dir.rmdir(File.dirname(path)) if path && Dir.exist?(File.dirname(path)) && Dir.empty?(File.dirname(path))
+  end
+
+  def test_recovery_registers_payloads_written_by_the_bridge_before_playback
+    cache = @host.cache_path("")
+    transfer = AttachmentTransfer.new(cleanup: TransferCleanup.new(cache))
+    path = transfer.instance_variable_get(:@path)
+    File.binwrite(path, "video")
+    path = transfer.finish(5).playback_path(".mp4")
+    assert_equal "movie.mp4", File.basename(path)
+    TransferCleanup.new(cache).sweep
+    assert_equal "video", File.binread(path)
+    transfer.instance_variable_get(:@lock).close
+    TransferCleanup.new(cache).sweep
+    refute Dir.exist?(File.dirname(path))
+    assert_empty Dir.children(cache)
+  ensure
+    File.delete(path) if path && File.file?(path)
+    Dir.rmdir(File.dirname(path)) if path && Dir.exist?(File.dirname(path)) && Dir.empty?(File.dirname(path))
+  end
+
   def test_delete_message_forgets_only_its_cached_media_on_this_account
     original = @chat
     obtain

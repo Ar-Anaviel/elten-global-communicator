@@ -51,7 +51,7 @@ func TestVoiceLimits(t *testing.T) {
 		}
 	}
 	const host = "https://mmg.whatsapp.net"
-	for _, size = range []int64{-1, 33, 1 << 33, maxVoiceBytes + 1} {
+	for _, size = range []int64{-1, 33, 1 << 33, maxInlineBytes + 1} {
 		if resp, err := get(host); err != nil || resp.StatusCode != 422 || resp.Body != http.NoBody || content.Len() != 1024 {
 			t.Fatal("unbounded body")
 		}
@@ -154,9 +154,11 @@ func TestVoiceOnDemand(t *testing.T) {
 		t.Fatal("not PTT")
 	}
 	a.PTT = new(true)
-	a.FileLength = new(uint64(maxVoiceBytes))
-	if decode(event).download != nil {
-		t.Fatal("encrypted file too large")
+	for _, size := range []uint64{maxInlineBytes, maxInlineBytes + 1, 1 << 32} {
+		a.FileLength = new(size)
+		if got := decode(event).download; got == nil || got.wire != mediaWireSize(size) {
+			t.Fatal("lost large voice message")
+		}
 	}
 	a.FileLength = new(uint64(len(data)))
 	event.IsEphemeral = true

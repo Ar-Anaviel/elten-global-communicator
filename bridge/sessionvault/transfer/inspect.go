@@ -7,10 +7,14 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"strings"
 )
 
 var ErrInvalidMedia = errors.New("invalid native media")
+
+// Duration metadata must fit in the signed 32-bit seconds used by the client.
+const MaxMediaSeconds = math.MaxInt32
 
 // NativeMIME checks the requested presentation, never a document fallback.
 // Each bridge still applies its own filename policy.

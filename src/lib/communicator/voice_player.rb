@@ -8,9 +8,17 @@ module Communicator
     end
 
     def validate_voice(bytes, messenger:)
+      if bytes.is_a?(AttachmentTransfer)
+        extension = bytes.read { |input| voice_extension(input, messenger) }
+        raise Failure.new(:audio) unless extension
+        bytes.playback_path(extension)
+        return bytes
+      end
       raise Failure.new(:audio) unless bytes.is_a?(String) && bytes.bytesize.between?(47, MAX_BYTES)
       raise Failure.new(:audio) unless DownloadedFile.ogg_opus?(bytes) || (messenger && messenger_audio?(bytes.b))
       bytes
+    rescue SystemCallError, IOError, ArgumentError
+      raise Failure.new(:media_mismatch), cause: nil
     end
 
     def open_attachment(file, output: nil)
@@ -18,25 +26,26 @@ module Communicator
       checked_player(output) { Player.new(nil, stream: file.bytes.b, label: file.name, quiet: true, autoplay: false) }
     end
 
-    # A track is a playable message, not a size-limited document preview.
-    # Validate its local file without reading an entire long recording into RAM.
     def open_track(file, output: nil)
-      path = MediaTrace.phase(:media_probe, kind: :audio) do
-        raise Failure.new(:media_mismatch) unless DownloadedFile.audio_name?(file.name)
-        local = file.playback_path
-        raise Failure.new(:media_mismatch) unless File.lstat(local).file?
-        File.open(local, "rb") do |io|
-          raise Failure.new(:media_mismatch) unless io.size == file.size
-          if File.extname(file.name).casecmp?(".m4a")
-            VideoFile.new(io).check_audio_track
-          else
-            prefix = io.read(512).to_s.b
-            raise Failure.new(:media_mismatch) unless audio_header?(file.name, prefix, io: io)
-          end
-        end
-        local
-      end
+      path = MediaTrace.phase(:media_probe, kind: :audio) { validate_track(file) }
       checked_player(output) { Player.new(path, label: file.name, quiet: true, autoplay: false) }
+    end
+
+    # Playback and transcription can probe a track without loading it into RAM.
+    def validate_track(file)
+      raise Failure.new(:media_mismatch) unless DownloadedFile.audio_name?(file.name)
+      local = file.playback_path
+      raise Failure.new(:media_mismatch) unless File.lstat(local).file?
+      File.open(local, "rb") do |io|
+        raise Failure.new(:media_mismatch) unless io.size == file.size
+        if File.extname(file.name).casecmp?(".m4a")
+          VideoFile.new(io).check_audio_track
+        else
+          prefix = io.read(512).to_s.b
+          raise Failure.new(:media_mismatch) unless audio_header?(file.name, prefix, io: io)
+        end
+      end
+      local
     rescue SystemCallError, IOError, ArgumentError
       raise Failure.new(:media_mismatch), cause: nil
     end
@@ -53,11 +62,24 @@ module Communicator
 
     private
 
+    def voice_extension(input, messenger)
+      prefix = input.read(512).to_s.b
+      return if prefix.bytesize < 47
+      return ".ogg" if DownloadedFile.ogg_opus?(prefix)
+      return unless messenger
+      if prefix.byteslice(4, 4) == "ftyp"
+        input.rewind
+        VideoFile.new(input).check_audio_track
+        return ".m4a"
+      end
+      mpeg_extension(prefix, allow_aac: true, io: input)
+    end
+
     def checked_player(output)
       player = yield
       opened = !!player.sound&.opened?
       duration = player.duration if opened
-      unless duration&.positive? && duration <= 86_400
+      unless duration&.positive? && duration <= MediaInfo::MAX_SECONDS
         Diagnostics.current&.log&.detail(:playback_open, :audio, opened: opened,
           reason: opened ? :invalid_duration : :stream_closed)
         raise Failure.new(:audio)
@@ -80,7 +102,7 @@ module Communicator
     def audio_header?(name, data, io: nil)
       return false if data.bytesize < 12
       case File.extname(name).downcase
-      when ".mp3" then mpeg_audio?(data, allow_aac: false, io: io)
+      when ".mp3" then mpeg_extension(data, allow_aac: false, io: io)
       when ".m4a" then data.byteslice(4, 4) == "ftyp" && mp4_audio?(data)
       when ".wav" then data.start_with?("RIFF") && data.byteslice(8, 8) == "WAVEfmt " && data.bytesize >= 44
       when ".flac" then data.start_with?("fLaC") && data.bytesize >= 42 && (data.unpack1("N", offset: 4) & 0x7fff_ffff) == 34
@@ -93,11 +115,12 @@ module Communicator
 
     def messenger_audio?(bytes)
       return mp4_audio?(bytes) if bytes.byteslice(4, 4) == "ftyp"
-      mpeg_audio?(bytes, allow_aac: true)
+      mpeg_extension(bytes, allow_aac: true)
     end
 
-    def mpeg_audio?(bytes, allow_aac:, io: nil)
+    def mpeg_extension(bytes, allow_aac:, io: nil)
       offset = 0
+      length = io ? io.size : bytes.bytesize
       if bytes.start_with?("ID3")
         return false unless bytes.getbyte(3).between?(2, 4)
         size = bytes.byteslice(6, 4).bytes
@@ -107,6 +130,7 @@ module Communicator
           return false if offset + 8 > io.size
           io.pos = offset
           bytes = io.read(8).to_s.b
+          length -= offset
           offset = 0
         end
       end
@@ -116,9 +140,9 @@ module Communicator
       if (header & 0xf6) == 0xf0
         return false unless allow_aac
         frame_size = (bytes.unpack1("n", offset: offset + 3) & 0x3ff) << 3 | (bytes.getbyte(offset + 5) >> 5)
-        ((data >> 2) & 15) <= 12 && frame_size.between?(8, bytes.bytesize - offset)
+        ".aac" if ((data >> 2) & 15) <= 12 && frame_size.between?(8, length - offset)
       else
-        (header & 0xe6) == 0xe2 && (header & 0x18) != 8 && (data >> 4).between?(1, 14) && (data & 12) != 12
+        ".mp3" if (header & 0xe6) == 0xe2 && (header & 0x18) != 8 && (data >> 4).between?(1, 14) && (data & 12) != 12
       end
     end
 
@@ -144,6 +168,9 @@ module Communicator
     end
 
     def open_player(bytes)
+      if bytes.is_a?(AttachmentTransfer)
+        return Player.new(bytes.playback_path, label: Language.text("Voice message"), quiet: true, autoplay: false)
+      end
       Player.new(nil, stream: bytes.b, label: Language.text("Voice message"), quiet: true, autoplay: false)
     end
   end
@@ -300,7 +327,8 @@ module Communicator
         media_action(:voice, surface: :messages, trigger: :autoplay) do |step|
           @auto_context = Diagnostics.current
           media_detail(:autoplay_wait, :ready, delay_ms: 750, wait_ms: ((now - @auto_time) * 1000).round)
-          @auto_task = VoiceFetch.new(timeout: 55) do |token|
+          timeout = AttachmentTransfer.voice_file?(item) ? AttachmentTransfer::TASK_TIMEOUT : 55
+          @auto_task = VoiceFetch.new(timeout: timeout) do |token|
             media_download(:voice) do
               log.track(:voice, source: :autoplay, network: network) do
                 cache.fetch(source, chat, item, token, voice: true) { source.voice(chat, item, token) }
@@ -336,7 +364,7 @@ module Communicator
       cancel_voice_autoplay(nil)
     ensure
       task&.close
-      Secrets.erase(bytes)
+      AttachmentTransfer.release(bytes) unless bytes.equal?(@playing_file)
     end
 
     def voice_menu(menu, item)
@@ -440,8 +468,7 @@ module Communicator
       player
     ensure
       pending&.close
-      # Player owns its binary stream copy. Do not retain the decoded frame.
-      Secrets.erase(bytes)
+      AttachmentTransfer.release(bytes) unless bytes.equal?(@playing_file)
     end
 
     def open_voice_stream(current, bytes, automatic: false)
@@ -451,10 +478,14 @@ module Communicator
       @voice = media_phase(:playback_open) do
         VoicePlayer.new.open(bytes, messenger: @view.messenger?(@chat), output: @hub.voice_output)
       end
+      @playing_file = bytes if bytes.is_a?(AttachmentTransfer)
       @voice_item = current
       playback_foreground?(:voice, :execute) unless automatic
       @playback = request_playback(@voice)
       @voice
+    rescue StandardError
+      close_voice if @voice
+      raise
     end
 
     def show_voice_message(item, text, trigger: :shortcut)
@@ -664,7 +695,9 @@ module Communicator
             media_detail(:playback_notify, :ready, kind: kind, mine: current.mine,
               automatic: !!@automatic_voice)
             read_selected(current, trigger: :playback)
-            @hub.voice_played(@chat, current) if !@playing_part && !current.mine && @view.telegram?(@chat) && valid?
+            if !@playing_part && !current.mine && current.voice_seconds && (@view.telegram?(@chat) || @view.whatsapp?(@chat)) && valid?
+              @hub.voice_played(@chat, current)
+            end
           end
         end
       end

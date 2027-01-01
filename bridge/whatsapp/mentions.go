@@ -25,6 +25,30 @@ type mention struct {
 
 type mentionID string
 
+func (s *session) mutedMention(t *conversation, row summary) bool {
+	if !row.Muted || !row.Group || row.NoticeKind != "mention" || row.Preview == nil || row.MarkedUnread || row.Unread <= 0 ||
+		t.archived || t.privateHistory || t.disappearing || s.book.locked[t.chat] || t.chat.Server != types.GroupServer ||
+		s.phase != "ready" || s.stopping.Load() || !callToken.MatchString(s.account) {
+		return false
+	}
+	e := t.byID[*row.Preview]
+	if e == nil || !e.live || !e.Unread || e.Deleted || e.Mine || !e.mentioned || !user(e.author) ||
+		s.self(e.author) || s.book.locked[e.author] || s.book.locked[s.book.aliases[e.author]] {
+		return false
+	}
+	if alt := s.book.aliases[e.author]; !alt.IsEmpty() && s.self(alt) {
+		return false
+	}
+	for _, span := range e.mentionSpans() {
+		alt := s.book.aliases[span.jid]
+		if user(span.jid) && s.self(span.jid) && !s.book.locked[span.jid] && !s.book.locked[alt] &&
+			(alt.IsEmpty() || s.self(alt) && s.book.aliases[alt] == span.jid) {
+			return true
+		}
+	}
+	return false
+}
+
 func messageMentions(text string, info *waE2E.ContextInfo) []mention {
 	ids := info.GetMentionedJID()
 	if len(ids) == 0 || len(ids) > maxMentions || !mentionToken.MatchString(text) {
@@ -58,9 +82,14 @@ func (a *archive) resolveMentions(list []mention) bool {
 	changed := false
 	for i, m := range list {
 		alt := a.aliases[m.jid]
+		// A confirmed group roster may supply the other address before the
+		// device store does. Keep it local to this mention, never the account.
+		if alt.IsEmpty() && !m.alias.IsEmpty() && a.aliases[m.alias].IsEmpty() {
+			alt = m.alias
+		}
 		name := ""
 		if !a.locked[m.jid] && !a.locked[alt] {
-			name = cleanName(a.name(m.jid))
+			name = cleanName(a.name(m.jid), a.name(alt))
 		}
 		if name != m.label || alt != m.alias {
 			list[i].label, list[i].alias = name, alt

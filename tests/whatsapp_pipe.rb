@@ -282,6 +282,32 @@ class WhatsAppPipeTest < Minitest::Test
     refute_match(/sensitive/, log.report)
   end
 
+  def test_messenger_read_reasons_are_bounded_and_keep_uncertain_results
+    @pipe = MessengerPipe.new(@assets)
+    bridge = @bridge
+    @pipe.define_singleton_method(:launch) { bridge }
+    log = Diagnostics.new
+    replies = [
+      { "ok" => true, "unread" => 0, "read_reason" => "same_second" },
+      { "ok" => false, "error" => "unavailable", "read_reason" => "newer_activity" },
+      { "ok" => false, "error" => "unavailable", "read_reason" => "receipt_peer" },
+      { "ok" => false, "error" => "uncertain", "read_reason" => "read_transport" },
+      { "ok" => false, "error" => "unavailable", "read_reason" => "private-value" }
+    ]
+    @bridge.handler = proc { |_| @bridge.reply(replies.shift) }
+    read = ->(single) { log.track(:receipt) { @pipe.call({ "op" => "read", "single" => single, "id" => "hidden-id" }, nil) } }
+    assert_equal 0, read.call(false)["unread"]
+    failure(:ms_read_activity) { read.call(false) }
+    failure(:ms_read_sender) { read.call(true) }
+    failure(:uncertain) { read.call(false) }
+    failure(:unavailable) { read.call(true) }
+    assert_match(/ipc_action=read .*read_reason=same_second/, log.report)
+    assert_match(/ipc_action=read .*read_reason=newer_activity/, log.report)
+    assert_match(/ipc_action=read_message .*read_reason=receipt_peer/, log.report)
+    assert_match(/result=uncertain .*read_reason=read_transport/, log.report)
+    refute_match(/private-value|hidden-id/, log.report)
+  end
+
   def test_ipc_messenger_confirmation_and_mapped_history_refusal
     @pipe = MessengerPipe.new(@assets)
     bridge = @bridge

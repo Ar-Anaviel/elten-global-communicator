@@ -54,6 +54,11 @@ func sendMercuryFile(ctx context.Context, base *http.Client, headers http.Header
 	if err := writer.SetBoundary("----WebKitFormBoundary" + random.String(16)); err != nil {
 		return 0, ErrMedia
 	}
+	if f.ptt {
+		if err := writer.WriteField("voice_clip", "true"); err != nil {
+			return 0, ErrMedia
+		}
+	}
 	part := make(textproto.MIMEHeader)
 	part.Set("Content-Disposition", fmt.Sprintf("form-data; name=\"farr\"; filename=\"%s\"", f.filename))
 	part.Set("Content-Type", f.mimeType)

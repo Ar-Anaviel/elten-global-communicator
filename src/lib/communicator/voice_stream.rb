@@ -60,6 +60,11 @@ module Communicator
         raise Failure.new(:unavailable)
       end
       fields = { "chat" => chat ? chat.id : invitation.chat }
+      joining = group_dial && @account.network == "whatsapp" && chat.group_call_ref
+      if joining
+        raise Failure.new(:unavailable) unless joining.is_a?(String) && joining.match?(/\A[0-9a-f]{32}\z/)
+        fields["id"] = joining
+      end
       if group_dial && @account.network == "messenger"
         ref = chat.group_call_ref
         raise Failure.new(:unavailable) unless ref.is_a?(String) && ref.match?(/\A[0-9a-f]{64}\z/)
@@ -71,6 +76,7 @@ module Communicator
         fields["id"] = invitation.id
       end
       @ticket = ticket
+      @joining_room = !!joining
       @group = group_dial || invitation&.group == true
       begin
         token.raise_if_cancelled!
@@ -81,8 +87,12 @@ module Communicator
         end
         token.raise_if_cancelled!
         @attempted = true
-        response = @log.track(invitation ? @answer_stage : @dial_stage, network: @account.network) do |step|
-          action = invitation ? "accept" : (group_dial ? "dial_group" : "dial")
+        response = @log.track(invitation || joining ? @answer_stage : @dial_stage, network: @account.network) do |step|
+          action = if invitation then "accept"
+          elsif joining then "join_group"
+          elsif group_dial then "dial_group"
+          else "dial"
+          end
           result = request(action, token, fields, 16)
           step.result = :voice_call if result["state"] == "failed"
           result
@@ -214,9 +224,10 @@ module Communicator
       end
       reply
     rescue Failure => e
+      raise Failure.new(:join_unavailable), cause: nil if e.reason == :group_unavailable && action == "join_group"
       raise Failure.new(:ms_group_unavailable), cause: nil if e.reason == :group_unavailable && @account.network == "messenger"
       raise Failure.new(:voice_encryption), cause: nil if e.reason == :encryption && @account.network == "messenger"
-      if %w[dial dial_group accept].include?(action) && %i[service unavailable].include?(e.reason)
+      if %w[dial dial_group join_group accept].include?(action) && %i[service unavailable].include?(e.reason)
         raise Failure.new(:voice_call), cause: nil
       end
       raise
@@ -242,11 +253,14 @@ module Communicator
     end
 
     def receive_state(response)
-      if @account.network == "messenger"
-        if @group && response["state"] == "failed"
-          @failure = :group_changed if response["reason"] == "group_changed"
-          @failure = :ms_group_unavailable if response["reason"] == "group_unavailable"
+      if @group && response["state"] == "failed"
+        @failure = :group_changed if response["reason"] == "group_changed"
+        if response["reason"] == "group_unavailable"
+          @failure = @account.network == "messenger" ? :ms_group_unavailable : :group_unavailable
+          @failure = :join_unavailable if @joining_room
         end
+      end
+      if @account.network == "messenger"
         stage = MESSENGER_STAGES[response["stage"]]
         if stage && stage != @last_stage
           @last_stage = stage

@@ -666,11 +666,8 @@ func (a apiAttachment) mercuryAudio(milliseconds int64, waveform bool) apiAttach
 	name := strings.ToLower(a.Filename)
 	voice := name == "" || name == "voice.ogg" || name != "audio.ogg" && waveform
 	a.PTT = &voice
-	if milliseconds > 0 && milliseconds/1000 < 1<<31 {
-		if voice {
-			milliseconds += 999
-		}
-		a.AudioSeconds = max(1, uint32(milliseconds/1000))
+	if milliseconds > 0 {
+		a.AudioSeconds = audioSeconds(uint64(milliseconds), 1000, voice)
 	}
 	return a
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -22,6 +23,9 @@ func TestTransferProtocol(t *testing.T) {
 	server := &server{}
 	for _, line := range []string{
 		`{"op":"download","chat":"fixture","id":"a","transfer":"` + transferFixture + `"}`,
+		`{"op":"voice","chat":"fixture","id":"a","transfer":"` + transferFixture + `"}`,
+		`{"op":"send_voice","chat":"fixture","seconds":3,"transfer":"` + transferFixture + `"}`,
+		`{"op":"send_voice","chat":"fixture","seconds":3,"media_kind":"audio","transfer":"` + transferFixture + `"}`,
 		`{"op":"document","chat":"fixture","name":"video.mp4","transfer":"` + transferFixture + `"}`,
 	} {
 		r, ok := parseRequest([]byte(line))
@@ -49,7 +53,8 @@ func TestTransferProtocol(t *testing.T) {
 		{Op: "document", Chat: "fixture", Name: "clip.exe", Transfer: transferFixture},
 		{Op: "download", Chat: "fixture", ID: "a", Transfer: transferFixture, Data: &data},
 		{Op: "download", Chat: "fixture", ID: "a", Transfer: transferFixture, Name: "a.txt"},
-		{Op: "voice", Chat: "fixture", ID: "a", Transfer: transferFixture},
+		{Op: "voice", Chat: "fixture", ID: "a", Transfer: transferFixture, Value: new(true)},
+		{Op: "send_voice", Chat: "fixture", Seconds: 3, Transfer: transferFixture, Data: &data},
 		{Op: "hello", Transfer: transferFixture},
 	} {
 		if server.execute(r)["error"] != "format" {
@@ -280,6 +285,94 @@ func TestDownloadFileIPC(t *testing.T) {
 	digest := sha256.New()
 	if n, err := io.Copy(digest, payload); err != nil || n != int64(len(body)) || !bytes.Equal(digest.Sum(nil), sum[:]) {
 		t.Fatal("wrong content")
+	}
+}
+
+func voiceTransferPath(t *testing.T) string {
+	t.Helper()
+	temp := t.TempDir()
+	for _, k := range []string{"TEMP", "TMP", "TMPDIR"} {
+		t.Setenv(k, temp)
+	}
+	dir := filepath.Join(os.TempDir(), "egk-transfer-"+transferFixture)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "payload")
+}
+
+func TestVoiceFileIPC(t *testing.T) {
+	path := voiceTransferPath(t)
+	s, thread, req, _, _ := restoredMedia(t, true)
+	body := append(voiceSample(), make([]byte, maxInlineBytes)...)
+	entry := thread.byID[req.ID]
+	entry.Media.Bytes = uint64(len(body))
+	req.Transfer = transferFixture
+	get := func(c context.Context, item whatsmeow.DownloadableMessage, dst whatsmeow.File) error {
+		c.Value(voiceContext{}).(*voicePolicy).started.Store(true)
+		_, err := dst.Write(body)
+		return err
+	}
+	for _, valid := range []bool{false, true} {
+		body[0] ^= 1
+		sum := sha256.Sum256(body)
+		entry.download = verifiedDownload(entry.Media, samplePath, "audio/ogg", bytes.Repeat([]byte{1}, 32), sum[:], bytes.Repeat([]byte{2}, 32))
+		result := s.downloadWithRecovery(t.Context(), thread, req, nil, get)
+		if !valid {
+			if _, err := os.Stat(path); !os.IsNotExist(err) || result["error"] != "media_response" {
+				t.Fatal("invalid voice retained", result["error"])
+			}
+			continue
+		}
+		if result["transfer"] != transferFixture || result["size"] != uint64(len(body)) || result["audio"] != nil || result["data"] != nil {
+			t.Fatal("wrong voice reply", result["error"])
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatal("voice changed on disk")
+		}
+	}
+}
+
+func TestVoiceFileUpload(t *testing.T) {
+	path := voiceTransferPath(t)
+	s, thread, _, _, _ := restoredMedia(t, true)
+	body := append(voiceSample(), make([]byte, maxInlineBytes)...)
+	sum := sha256.Sum256(body)
+	count := 0
+	upload := func(ctx context.Context, plain io.Reader, scratch io.ReadWriteSeeker, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+		count++
+		hash := sha256.New()
+		n, err := io.Copy(hash, plain)
+		if err != nil || n != int64(len(body)) || kind != whatsmeow.MediaAudio || !bytes.Equal(hash.Sum(nil), sum[:]) {
+			t.Fatal("invalid voice upload")
+		}
+		return whatsmeow.UploadResponse{URL: "https://mmg.whatsapp.net" + samplePath, DirectPath: samplePath,
+			FileSHA256: sum[:], FileLength: uint64(n), FileEncSHA256: bytes.Repeat([]byte{3}, 32), MediaKey: bytes.Repeat([]byte{4}, 32)}, nil
+	}
+	req := request{Op: "send_voice", Chat: thread.ID, Transfer: transferFixture, Seconds: 3601}
+	if err := os.WriteFile(path, []byte("not Opus"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.sendAttachmentWithReader(t.Context(), thread, req, nil, upload, nil); got["error"] != "format" || count != 0 {
+		t.Fatal("unsupported audio uploaded", got["error"])
+	}
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"", "audio"} {
+		req.MediaKind = kind
+		send := func(_ context.Context, to types.JID, message *waE2E.Message, _ ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+			audio := message.GetAudioMessage()
+			if audio == nil || audio.PTT == nil || audio.GetPTT() != (kind == "") || audio.GetFileLength() != uint64(len(body)) ||
+				audio.GetSeconds() != req.Seconds {
+				t.Fatal("wrong presentation")
+			}
+			return whatsmeow.SendResponse{ID: "sent" + kind, Chat: to, Sender: s.client.Store.GetJID(), Timestamp: time.Now()}, nil
+		}
+		if got := s.sendAttachmentWithReader(t.Context(), thread, req, nil, upload, send); got["id"] != "sent"+kind {
+			t.Fatal("missing confirmation", got["error"])
+		}
 	}
 }
 

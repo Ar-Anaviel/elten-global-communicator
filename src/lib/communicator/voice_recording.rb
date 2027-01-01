@@ -1,6 +1,7 @@
+require "stringio"
+
 module Communicator
   class VoiceNote < Data.define(:bytes, :seconds, :kind)
-    LIMIT = 900
     RATE = 48_000
 
     def initialize(bytes:, seconds:, kind: :voice)
@@ -14,34 +15,84 @@ module Communicator
     # and pre-skip at 48 kHz, independently of the preview player's clock.
     def self.from_recording(data, expected: nil, kind: :voice, frame_ms: 60)
       raise Failure.new(:recording_empty) if !data || data.empty?
-      raise Failure.new(:recording_large) if data.bytesize > Document::MAX_BYTES
-      raise Failure.new(:recording_format) unless opus?(data)
-      position = 0
-      while position < data.bytesize
-        segments = data.getbyte(position + 26)
-        unless segments && data.byteslice(position, 5) == "OggS\x00".b &&
-            data.byteslice(position + 14, 4) == data.byteslice(14, 4)
+      raise Failure.new(:recording_format) unless data.is_a?(String)
+      seconds = duration(StringIO.new(data), kind, expected: expected, frame_ms: frame_ms)
+      return new(data.freeze, seconds, kind) if data.bytesize <= Document::MAX_BYTES
+      transfer = AttachmentTransfer.new
+      transfer.write { |out| LocalExport.write(out, data) }
+      note = new(transfer.finish(data.bytesize), seconds, kind)
+    ensure
+      transfer&.close unless note
+    end
+
+    def self.from_draft(path, kind:)
+      transfer = nil
+      note = DiagnosticTask.run(:encode_voice, title: Language.text("Preparing the recording. Press Escape to cancel."),
+        cancellation_token: EltenAPI::Tasks::CancellationToken.new) do |_, token|
+        Thread.handle_interrupt(EltenAPI::Tasks::Cancelled => :never) do
+          transfer = SelectedFile.new(path, File.lstat(path)).snapshot(token)
+          from_transfer(transfer, kind, token)
+        end
+      end
+    rescue EltenAPI::Tasks::Cancelled
+      raise Failure.new(:interrupted)
+    ensure
+      transfer&.close unless note&.bytes.equal?(transfer)
+    end
+
+    def self.from_transfer(transfer, kind, token, **options)
+      size = transfer.bytesize
+      bytes = transfer
+      seconds = transfer.read do |input|
+        value = duration(input, kind, token: token, **options)
+        if size <= Document::MAX_BYTES
+          input.rewind
+          bytes = input.read(size + 1)
+          raise Failure.new(:recording_read) unless bytes&.bytesize == size
+          bytes.freeze
+        end
+        value
+      end
+      token.raise_if_cancelled!
+      raise Failure.new(:recording_read) unless transfer.valid?
+      new(bytes, seconds, kind)
+    end
+    private_class_method :from_transfer
+
+    def self.duration(input, kind, expected: nil, frame_ms: 60, token: nil)
+      first = input.read(283)
+      raise Failure.new(:recording_format) unless opus?(first)
+      input.rewind
+      size = input.size
+      serial = first.byteslice(14, 4)
+      pages = 0
+      while input.pos < size
+        token&.raise_if_cancelled!
+        header = input.read(27)
+        unless header&.bytesize == 27 && header.start_with?("OggS\x00".b) && header.byteslice(14, 4) == serial
           raise Failure.new(:recording_format)
         end
-        header = position
-        sizes = data.byteslice(position + 27, segments)
+        segments = header.getbyte(26)
+        sizes = input.read(segments)
         raise Failure.new(:recording_format) unless sizes&.bytesize == segments
-        position += 27 + segments + sizes.each_byte.sum
+        input.seek(sizes.each_byte.sum, IO::SEEK_CUR)
+        pages += 1
       end
-      raise Failure.new(:recording_empty) if position == data.bytesize && header.zero?
-      unless position == data.bytesize && (data.getbyte(header + 5) & 4) != 0
+      raise Failure.new(:recording_empty) if input.pos == size && pages == 1
+      unless input.pos == size && (header.getbyte(5) & 4) != 0
         raise Failure.new(:recording_format)
       end
-      samples = data.unpack1("q<", offset: header + 6) - data.unpack1("v", offset: 38)
+      samples = header.unpack1("q<", offset: 6) - first.unpack1("v", offset: 38)
       raise Failure.new(:recording_empty) unless samples.positive?
-      raise Failure.new(:recording_long) if samples > LIMIT * RATE
       # Allow one Opus frame and pre-skip, never a partial encode with a valid EOS.
       raise Failure.new(:recording_encode) if expected && (samples - expected * RATE).abs > RATE * [60, frame_ms].max / 1000
       # Use elapsed whole seconds for audio tracks. Keep the existing voice
       # note duration and never truncate the encoded stream to that value.
       seconds = kind == :audio ? [samples / RATE, 1].max : (samples + RATE - 1) / RATE
-      new(data.freeze, seconds, kind)
+      raise Failure.new(:recording_format) if seconds > MediaInfo::MAX_SECONDS
+      seconds
     end
+    private_class_method :duration
 
     def self.opus?(data)
       data.is_a?(String) && data.bytesize >= 47 && data.start_with?("OggS\x00\x02".b) &&
@@ -50,16 +101,50 @@ module Communicator
     end
 
     def valid?
-      [:voice, :audio].include?(kind) && seconds.is_a?(Integer) && seconds.between?(1, LIMIT) &&
-        self.class.opus?(bytes) && bytes.bytesize <= Document::MAX_BYTES
+      [:voice, :audio].include?(kind) && seconds.is_a?(Integer) && seconds.between?(1, MediaInfo::MAX_SECONDS) &&
+        (bytes.is_a?(AttachmentTransfer) ? bytes.valid? : bytes.is_a?(String) && bytes.bytesize <= Document::MAX_BYTES) &&
+        self.class.opus?(header)
     end
 
-    # Encode to memory. Elten's interactive file encoder can finalise a
-    # shortened stream after Escape and replace the source with that file.
+    def mono? = header.getbyte(37) == 1
+
+    def header
+      bytes.is_a?(AttachmentTransfer) ? bytes.read { |input| input.read(283) } : bytes
+    end
+    private :header
+
+    def close
+      MediaTrace.cleanup(bytes, kind) if bytes.is_a?(AttachmentTransfer)
+    end
+
+    # Elten's Opus writer emits one Ogg page at a time. Keep Escape responsive
+    # during long renders and never overwrite the selected file or draft.
+    OpusOutput = Data.define(:file, :token) do
+      def write(chunk)
+        token.raise_if_cancelled!
+        LocalExport.write(file, chunk)
+      end
+    end
+    private_constant :OpusOutput
+
+    def self.render(source, encoder, metadata, transfer, token)
+      transfer.write do |out|
+        ::Audio::Renderer.render(source, OpusOutput.new(out, token), encoder, metadata)
+        token.raise_if_cancelled!
+        out.pos
+      rescue ::Audio::EncodingError
+        # Renderer wraps errors from its output, including cancellation.
+        token.raise_if_cancelled!
+        raise
+      end
+    end
+    private_class_method :render
+
     def self.encode(path, mono:, metadata: {}, volume: nil, kind: :voice, settings: nil)
       context = Diagnostics.current
       started = false
-      DiagnosticTask.run(:encode_voice, title: Language.text("Preparing the recording. Press Escape to cancel."),
+      transfer = nil
+      accepted = DiagnosticTask.run(:encode_voice, title: Language.text("Preparing the recording. Press Escape to cancel."),
         cancellation_token: EltenAPI::Tasks::CancellationToken.new) do |_, token|
         started = true
         MediaTrace.phase(:recording_encode, mono: mono, kind: kind, context: context) do |step|
@@ -69,11 +154,7 @@ module Communicator
           step&.substep = :duration
           duration = source.duration
           raise Failure.new(:recording_empty) unless duration&.finite? && duration.positive?
-          raise Failure.new(:recording_long) if duration > LIMIT + 0.06
-          if duration > LIMIT
-            step&.substep = :trim
-            source = source.segment(from: 0, to: LIMIT)
-          end
+          raise Failure.new(:recording_format) if duration > MediaInfo::MAX_SECONDS
           if mono
             step&.substep = :downmix
             source = source.downmix(to: :mono)
@@ -87,12 +168,16 @@ module Communicator
           options = settings || { bitrate: mono ? 32 : 48, framesize: 20, application: application, vbr: false }
           encoder = ::OpusEncoder.new(**options)
           step&.substep = :encode
-          bytes = source.encode(encoder: encoder, metadata: metadata)
-          token.raise_if_cancelled!
-          step&.substep = :validate
-          result = from_recording(bytes, expected: [duration, LIMIT].min, kind: kind, frame_ms: options.fetch(:framesize))
-          raise Failure.new(:recording_encode) if mono && result.bytes.getbyte(37) != 1
-          result
+          Thread.handle_interrupt(EltenAPI::Tasks::Cancelled => :never) do
+            transfer = AttachmentTransfer.new
+            size = render(source, encoder, metadata, transfer, token)
+            step&.substep = :validate
+            raise Failure.new(:recording_empty) if size.zero?
+            transfer.finish(size)
+            result = from_transfer(transfer, kind, token, expected: duration, frame_ms: options.fetch(:framesize))
+            raise Failure.new(:recording_encode) if mono && !result.mono?
+            result
+          end
         end
       end
     rescue EltenAPI::Tasks::Cancelled => e
@@ -103,6 +188,8 @@ module Communicator
     rescue StandardError => e
       context&.log&.detail(:task_queue, context.log.trace_error(e), kind: :voice, error: e) unless started
       raise Failure.new(:recording_encode), cause: nil
+    ensure
+      transfer&.close unless accepted&.bytes.equal?(transfer)
     end
   end
 
@@ -114,7 +201,25 @@ module Communicator
     attr_reader :draft_settings
 
     def bind_recording_source
-      @btn_record&.on(:press) { reset_recording_tags if @recorder }
+      @btn_record&.on(:press) do
+        reset_recording_tags if @recorder
+        report_capture
+      end
+      @btn_pause&.on(:press) { report_capture }
+      @btn_stop&.on(:press) { report_capture }
+    end
+
+    def capture(start:, &status)
+      if status
+        @capture_status = status
+        bindings = EltenAPI::Controls::FormBindings.new
+        bindings.timer(@form, 0.5, repeat: true) { report_capture }
+      end
+      start ? start_recording : show
+    ensure
+      @capture_status = nil
+      bindings&.close
+      status&.call(false)
     end
 
     def set_source(file, **options)
@@ -139,6 +244,7 @@ module Communicator
 
     # "Encode and play" must not mutate the approved source either.
     def get_recording_file(_force = false)
+      release_preview
       @encoded_preview = @draft_encoder.call
       source
     rescue Failure => e
@@ -146,7 +252,16 @@ module Communicator
       nil
     end
 
+    def release_preview
+      @encoded_preview&.close
+      @encoded_preview = nil
+    end
+
     private
+
+    def report_capture
+      @capture_status&.call(!!@recorder && !@recorder.paused)
+    end
 
     def reset_recording_tags
       @tags = @last_tags = nil
@@ -180,8 +295,13 @@ module Communicator
       unless note || @preview_output
         return MediaTrace.phase(:recording_preview, reason: :native_preview) { super }
       end
-      MediaTrace.phase(:recording_preview, storage: note ? :memory : :disk, custom_output: !!@preview_output) do
-        preview = Player.new(note ? nil : file, stream: note&.bytes, label: label, autoplay: false, quiet: true)
+      stream = note&.bytes
+      if stream.is_a?(AttachmentTransfer)
+        file = stream.playback_path(".opus")
+        stream = nil
+      end
+      MediaTrace.phase(:recording_preview, storage: stream ? :memory : :disk, custom_output: !!@preview_output) do
+        preview = Player.new(stream ? nil : file, stream: stream, label: label, autoplay: false, quiet: true)
         raise Failure.new(:audio) unless preview.sound&.opened?
         MediaTrace.phase(:playback_output, custom_output: !!@preview_output) { AudioDevices.route(preview, @preview_output) }
         back = Button.new(Language.text("Back"))
@@ -195,7 +315,11 @@ module Communicator
     rescue Failure => e
       alert(e.reason == :voice_output ? Language.text("The selected audio output is unavailable.") : Language.text("Could not play the recording."))
     ensure
-      preview&.close
+      begin
+        preview&.close
+      ensure
+        note&.close
+      end
     end
   end
 
@@ -208,7 +332,7 @@ module Communicator
 
     def self.button(path, output: nil)
       control = EltenAPI::Controls::OpusRecordButton.new(Language.text("Voice message"), path,
-        max_bitrate: 48, bitrate: 48, time_limit: VoiceNote::LIMIT)
+        max_bitrate: 48, bitrate: 48, time_limit: 0)
       control.extend(RecordingPreview)
       control.bind_recording_source
       control.draft_path = path
@@ -316,7 +440,7 @@ module Communicator
       raise Failure.new(:recording), cause: nil
     end
 
-    def show(start: false)
+    def show(start: false, &status)
       @control ||= self.class.button(@path, output: @output)
       @control.draft_encoder = method(:encode_draft)
       raise Failure.new(:recording) unless owns_directory?
@@ -326,7 +450,7 @@ module Communicator
         File.open(@path, File::CREAT | File::EXCL | File::WRONLY, 0o600).close
       end
       capturing = true
-      MediaTrace.phase(:recording_capture) { start ? @control.start_recording : @control.show }
+      MediaTrace.phase(:recording_capture) { @control.capture(start: start, &status) }
       capturing = false
       if @control.empty?
         Diagnostics.current&.log&.detail(:recording_draft, :cancelled, has_draft: false)
@@ -373,18 +497,25 @@ module Communicator
       substep = :metadata
       tags = @control.get_tags(false)
       substep = :source_size
-      if file == @path && !tags && File.size(file) <= Document::MAX_BYTES
+      if file == @path && !tags
         substep = :file_read
-        data = LocalFile.read(file, Document::MAX_BYTES)
-        substep = :validate
-        note = VoiceNote.from_recording(data, kind: kind)
-        note = nil if mono && note.bytes.getbyte(37) != 1
+        if File.size(file) > Document::MAX_BYTES
+          note = VoiceNote.from_draft(file, kind: kind)
+        else
+          data = LocalFile.read(file, Document::MAX_BYTES)
+          substep = :validate
+          note = VoiceNote.from_recording(data, kind: kind)
+        end
+        if mono && !note.mono?
+          note.close
+          note = nil
+        end
       end
       substep = :encode
       note ||= VoiceNote.encode(file, mono: mono, metadata: tags || {}, kind: kind, settings: @control.draft_settings)
       substep = :after_check
       check_approved(:after)
-      note
+      accepted = note
     rescue Failure => e
       Diagnostics.current&.log&.detail(:recording_prepare, e.reason, substep: substep, error: e)
       raise
@@ -394,10 +525,13 @@ module Communicator
     rescue StandardError => e
       Diagnostics.current&.log&.detail(:recording_prepare, :recording_encode, substep: substep, error: e)
       raise Failure.new(:recording_encode), cause: nil
+    ensure
+      note&.close unless accepted
     end
 
     def close
       return if @lock.closed?
+      @control&.release_preview
       raise IOError unless owns_directory? && self.class.remove_files(@path)
       @lock.close
       File.delete(@path + ".lock")
@@ -432,8 +566,13 @@ module Communicator
       note = VoiceNote.encode(stamp.first, mono: false, metadata: tags || {},
         volume: volume, kind: kind(stamp), settings: @control.draft_settings)
       raise Failure.new(:recording_read) unless stamp == snapshot
-      return note unless apply
+      unless apply
+        accepted = true
+        return note
+      end
       with_adjustment(note, stamp, &apply)
+    ensure
+      note&.close unless accepted
     end
 
     def with_adjustment(note, stamp)
@@ -442,7 +581,12 @@ module Communicator
       File.open(file, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |io|
         created = true
         io.binmode
-        raise IOError unless io.write(note.bytes) == note.bytes.bytesize
+        if note.bytes.is_a?(AttachmentTransfer)
+          copied = note.bytes.read { |input| IO.copy_stream(input, io, note.bytes.bytesize) }
+          raise IOError unless copied == note.bytes.bytesize && note.bytes.valid?
+        else
+          LocalExport.write(io, note.bytes)
+        end
       end
       # On Apply, Elten moves the adjusted copy over the microphone draft.
       # Remember that exact copy, not the path a later recording can reuse.

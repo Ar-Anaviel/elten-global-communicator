@@ -65,6 +65,7 @@ module Communicator
     include ThreadVideo
     include ThreadVoice
     include ThreadTranscription
+    include ThreadSchedule
 
     def initialize(hub, view, chat)
       @hub, @view, @chat = hub, view, chat
@@ -188,6 +189,9 @@ module Communicator
       @reading = {}
       update_unread_states
       @list.add_tip(Communicator.message_list_tip)
+      if @chat.group && @hub.whatsapp_groups?(@chat)
+        @list.add_tip(Language.text("To mention someone, choose “Group members and settings” from the menu, open the member list and select a participant."))
+      end
       @list.add_tip(Language.text("%{modifier}+U moves to the first unread message. %{modifier}+W marks messages up to and including the selected message as read. %{modifier}+R refreshes the list.") % Communicator.shortcut_keys)
       bind_voice
       @list.add_tip(Communicator.hide_chat_tip)
@@ -226,6 +230,8 @@ module Communicator
           detect_text_links: false)
         @previous_text = @edit.text.dup if @view.telegram?(@chat) || @view.whatsapp?(@chat)
         @edit.on(:select) { operate { submit_from_editor(:shortcut) } unless @recording || @opening_recorder }
+        @edit.add_tip(Language.text("Choose “Schedule message” from the menu to send this text later. Manage messages and online alerts under “Scheduled messages”."))
+        @edit.message_options = ->(menu) { schedule_options(menu, @chat) }
         @submit = Button.new(submit_label)
         @edit.trace_draft(@hub.diagnostics, @chat.account.network) do
           # Only crossing the empty/non-empty boundary changes the tab order.
@@ -364,16 +370,9 @@ module Communicator
       voice_menu(menu, message)
       transcription_menu(menu, message)
       poll_menu(menu, chat) if @edit && chat.writable? && !@reply_to
+      schedule_options(menu, chat)
       extras_menu(menu, message)
-      unless @recording || call&.incoming?
-        @view.live_call_options(chat).each do |action, label|
-          menu.option(label) do
-            operate do
-              with_call_view { @view.start_call(@chat, action) }
-            end
-          end
-        end
-      end
+      call_menu(menu, chat) unless @recording || call&.incoming?
       thread_actions(menu, message)
       if empty_history&.can_recover_unread && chat.group && chat.unread.positive?
         menu.option(Language.text("Retrieve the unread message from the phone")) { operate(:recover_unread) { |step| recover_unread(step) } }
@@ -385,6 +384,14 @@ module Communicator
       end
       menu.option(Language.text("Refresh messages"), nil, "r") { operate(:refresh, trigger: :menu_or_shortcut) { load_page(keep_position: true) } }
       menu.option(Language.text("Conversation information")) { operate { @view.chat_details(@chat) } }
+      if chat.group && !@recording && @hub.whatsapp_groups?(chat)
+        menu.option(Language.text("Group members and settings")) do
+          operate do
+            result = action(:group_members, chat)
+            load_page(quiet: true) if valid? && result == :mention
+          end
+        end
+      end
       @view.mute_options(chat).each do |key, label|
         menu.option(label) { operate { action(key, chat) } }
       end
@@ -395,6 +402,19 @@ module Communicator
             alert(Language.text("Send or discard the recording before hiding this conversation."))
           elsif action(:remove, chat)
             leave_thread(:hidden_chat)
+          end
+        end
+      end
+    end
+
+    def call_menu(menu, chat)
+      @view.live_call_options(chat).each do |action, label|
+        menu.option(label) do
+          operate do
+            if chat.group_call_ref != @chat.group_call_ref
+              raise Failure.new(chat.group_call_ref && @view.whatsapp?(chat) ? :join_unavailable : :group_changed)
+            end
+            with_call_view { @view.start_call(chat, action) }
           end
         end
       end
@@ -663,11 +683,16 @@ module Communicator
 
     def check_typing
       typing = @hub.typing?(@chat)
-      if !!typing != !!@typing
-        @hub.diagnostics.detail(:typing_state, :changed, network: @chat.account.network, incoming: true, active: !!typing)
-        announce_update(Language.text("Someone is typing."), "typing") if typing
+      recording = @hub.recording_voice?(@chat)
+      if !!typing != !!@typing || !!recording != !!@recording_voice
+        @hub.diagnostics.detail(:typing_state, :changed, network: @chat.account.network, incoming: true, active: !!(typing || recording))
+        if recording && !@recording_voice
+          announce_update(Language.text("Someone is recording a voice message."), "typing")
+        elsif typing && !@typing
+          announce_update(Language.text("Someone is typing."), "typing")
+        end
       end
-      @typing = typing
+      @typing, @recording_voice = typing, recording
       if @last_typing && @view.whatsapp?(@chat) && (!@form.fields[@form.index].equal?(@edit) ||
           @edit.text.empty? || now - @last_change >= 5)
         @edit.with_draft_trace { @last_typing = nil if @hub.typing(@chat, cancel: true) }
@@ -796,7 +821,7 @@ module Communicator
       clear_removed_content(previous, page.removed_ids) unless local_deletion
       refresh_rows(force: true)
       refresh_read_timer(previous, :history_arrived)
-      if fresh&.unread && !@hub.notified_in_background?(fresh.id)
+      if fresh&.unread && !@hub.notified_in_background?(fresh.id) && (!@chat.muted || @chat.preview == fresh.id)
         announce_update(@hub.message_announcement(@chat, fresh), @hub.notifications.message_kind(@chat))
       elsif older && Communicator.foreground?
         alert(Language.text("Earlier messages loaded."))

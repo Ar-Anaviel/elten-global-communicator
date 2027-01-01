@@ -13,6 +13,35 @@ import (
 
 type Fields = map[string]any
 
+func (c *Core) ScheduleTarget(owner, chat string) (string, bool) {
+	if !callNumericID(owner) || !callNumericID(chat) || c.Ended() || c.Owner() != owner {
+		return "", false
+	}
+	t := c.store.GetThread(chat)
+	if t == nil || t.LastActivity <= 0 || !forwardThread(t, t.Type.IsWhatsApp()) {
+		return "", false
+	}
+	if !t.Type.IsWhatsApp() {
+		key := c.fbThreadKey(chat)
+		if key <= 0 || c.threadID(key) != chat {
+			return "", false
+		}
+	}
+	if t.Type.IsOneToOne() && owner != chat {
+		if direct, err := c.directDestination(owner, chat); err != nil || direct == nil || direct.Type != t.Type {
+			return "", false
+		}
+	}
+	name := t.Name
+	if name == "" {
+		name = c.store.Conversation(t, owner).Name
+	}
+	if name == "Unknown" || strings.TrimSpace(name) == "" || c.Ended() || c.Owner() != owner {
+		return "", false
+	}
+	return name, !t.Type.IsOneToOne()
+}
+
 // Keep the normal page intact. A selected direct chat outside that page is
 // optional: a stale contact must never make the entire inbox unavailable.
 func (c *Core) Snapshot(limit int, account, chat string) ([]Fields, bool, error) {
@@ -315,10 +344,7 @@ func (c *Core) projectMessage(t *threadRow, m apiMessage) (Fields, MessageReceip
 				}
 				if kind == "voice" {
 					f["voice"] = true
-					f["duration"] = 0
-					if a.AudioSeconds <= 86400 {
-						f["duration"] = int(a.AudioSeconds)
-					}
+					f["duration"] = a.audioDuration()
 				}
 			}
 		}

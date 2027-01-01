@@ -254,6 +254,23 @@ module Communicator
       send_content(chat, content, token, reply_to)
     end
 
+    def presence_available?(chat)
+      chat.account == @account && !chat.group && chat.id != @account.id
+    end
+
+    def contact_online?(chat, token, stop: false)
+      return false if stop
+      raise Failure.new(:unsupported) unless presence_available?(chat)
+      row = verify(chat, token, writing: true)
+      id = row.dig("type", "user_id")
+      raise Failure.new(:unavailable) unless row.dig("type", "@type") == "chatTypePrivate" && id.to_s == chat.id
+      user = request("getUser", "user", token, "user_id" => id)
+      raise Failure.new(:unsupported) unless user["id"] == id && user.dig("type", "@type") == "userTypeRegular"
+      status = user["status"]
+      status.is_a?(Hash) && status["@type"] == "userStatusOnline" &&
+        status["expires"].is_a?(Integer) && status["expires"] > Time.now.to_i
+    end
+
     def typing(chat, token)
       row = verify(chat, token, writing: true)
       request("sendChatAction", "ok", token, "chat_id" => row["id"], "action" => { "@type" => "chatActionTyping" })

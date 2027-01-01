@@ -4,6 +4,26 @@ Version 0.6.58 is the first public beta. It includes the changes developed in lo
 
 Keyboard shortcuts use Ctrl on Windows and Linux and Command on macOS where the platform modifier applies.
 
+## 0.6.61
+
+### New features
+
+- Schedule a text message for a specific date and time. EGK keeps the schedule on this computer. Elten must be running and the original account must be connected. If the time is missed by more than two minutes, reschedule the message manually.
+- In private conversations connected directly to WhatsApp or Telegram, you can schedule a message or a one-off notification for when the contact is online. This depends on the contact’s privacy settings.
+- In WhatsApp you can create and rename groups, manage members and administrators, mention a participant and leave a group. You can also enable notifications for verified mentions in muted groups.
+- WhatsApp now distinguishes recording a voice message from typing. When read receipts are enabled, EGK sends a playback receipt when a received voice message starts playing.
+- Experimental support for joining an ongoing WhatsApp group voice call when WhatsApp confirms that you can join. This action does not ring the group again.
+
+### Changes
+
+- WhatsApp now saves up to 200 recent messages per conversation between sessions, subject to the existing total storage limit.
+- Removed EGK’s 6 MiB limit on voice messages and imported audio, and its 15-minute limit on recording, importing and transcribing audio. Larger files use temporary storage. The messaging service’s own limits still apply.
+- The diagnostic log now records more reasons for skipping notifications and scheduled actions without including message text or contact details.
+
+### Bug fixes
+
+- In encrypted Messenger chats, marking a conversation as read now works when the last message and the activity time differ within the same second. EGK keeps later messages unread and reports why a read receipt could not be sent.
+
 ## 0.6.60
 
 This public beta includes the changes in local build 0.6.59 below.

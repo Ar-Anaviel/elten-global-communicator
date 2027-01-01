@@ -101,8 +101,8 @@ class NavigationTest < Minitest::Test
     ]
     run_menu("Skrzynka odbiorcza", "Ustawienia",
       "Skrzynka odbiorcza", :escape)
-    assert_equal ["Skrzynka odbiorcza", "Filtruj rozmowy", "Połączenia", "Ustawienia", "O aplikacji", "Historia zmian"], MenuSimulation.screens.first[1]
-    assert_equal 3, MenuSimulation.screens[2][2]
+    assert_equal ["Skrzynka odbiorcza", "Filtruj rozmowy", "Połączenia", "Zaplanowane wiadomości", "Ustawienia", "O aplikacji", "Historia zmian"], MenuSimulation.screens.first[1]
+    assert_equal 4, MenuSimulation.screens[2][2]
     assert_equal "TESTDRAFT", @hub.drafts[chat.key]
   end
 
@@ -206,7 +206,7 @@ class NavigationTest < Minitest::Test
     assert_includes licenses, "AGPL 3.0"
     assert_includes licenses, "GNU General Public License"
     assert_includes sources, "https://rubygems.org/gems/json"
-    assert_equal 3, MenuSimulation.screens.last[2]
+    assert_equal 4, MenuSimulation.screens.last[2]
     refute @hub.ready?
     assert_empty @host.state
   end

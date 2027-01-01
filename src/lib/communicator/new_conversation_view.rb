@@ -62,10 +62,17 @@ module Communicator
       index = @hub.inbox.filter == :groups ? 1 : 0
       while current?
         groups = @hub.conversation_groups(@network, account: @account)
-        return find_person if groups.empty? && !@hub.inbox.more?
-        index = choose_index([Language.text("Person"), Language.text("Existing group")], header: source_name, start_index: index)
+        options = { person: Language.text("Person") }
+        options[:group] = Language.text("Existing group") if groups.any? || @hub.inbox.more?
+        options[:create] = Language.text("Create a WhatsApp group") if phone? && @hub.whatsapp_groups?
+        return find_person if options.one?
+        index = choose_index(options.values, header: source_name, start_index: [index, options.size - 1].min)
         return false if index < 0 || !current?
-        opened = index.zero? ? find_person : find_group
+        opened = case options.keys.fetch(index)
+        when :person then find_person
+        when :group then find_group
+        when :create then WhatsAppGroupView.new(@hub, @view).create
+        end
         return true if opened
       end
     end

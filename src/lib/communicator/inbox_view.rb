@@ -120,6 +120,7 @@ module Communicator
           options[:unread] = Language.text("Mark as unread")
         end
         options[:chat_details] = Language.text("Conversation information")
+        options[:group_members] = Language.text("Group members and settings") if chat.group && @hub.whatsapp_groups?(chat)
         options[:calls] = Language.text("Call history") if @hub.calls.list.any? { |call| @hub.call_chat(call)&.key == key }
         options[:discard_draft] = Language.text("Delete draft") if @hub.drafts.key?(key)
         options[:pin] = @inbox.pinned?(key) ? Language.text("Unpin conversation in Elten") : Language.text("Pin conversation in Elten for this session")

@@ -63,10 +63,9 @@ module Communicator
       raise IOError unless length <= 180 && voice == length.zero? && [0, 1].include?(disk)
       name = raw.byteslice(0, length).force_encoding(Encoding::UTF_8)
       if disk == 1
-        raise IOError if voice
         temporary = AttachmentTransfer.new
         temporary.write { |out| decrypt(input, cipher, size) { |bytes| out.write(bytes) } }
-        result = temporary.downloaded(name, size)
+        result = voice ? temporary.finish(size) : temporary.downloaded(name, size)
       else
         raise IOError if size > Document::MAX_BYTES
         data = String.new(encoding: Encoding::BINARY, capacity: size)

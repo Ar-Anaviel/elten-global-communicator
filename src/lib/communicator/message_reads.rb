@@ -1,6 +1,6 @@
 module Communicator
   module MessageReads
-    PendingRead = Data.define(:chat, :message, :through, :session_revision, :source, :callback, :context, :queued_at, :worker_busy)
+    PendingRead = Data.define(:chat, :message, :through, :session_revision, :source, :callback, :context, :queued_at, :worker_busy, :played)
 
     def visit_message(chat, message, through: nil, trigger: :automatic, &callback)
       check_session
@@ -17,7 +17,7 @@ module Communicator
         trigger: trigger, expected_unread: current.unread,
         through: through&.size || 1, mine: message.mine) do |step|
         request = PendingRead.new(current, message, through || [message.id], @session_revision,
-          thread_source(chat.key), callback, Diagnostics.current, monotonic, false)
+          thread_source(chat.key), callback, Diagnostics.current, monotonic, false, false)
         if (previous = @read_queue[key])
           if @reading == key
             # Only the callback is being replaced. Keep the identity, unread
@@ -40,6 +40,15 @@ module Communicator
     end
 
     private
+
+    def queue_played(chat, message)
+      check_session
+      source = thread_source(chat.key)
+      return unless @active == chat.key && source.is_a?(WhatsApp) && chat.same_thread?(@inbox.chats[chat.key])
+      key = [chat.key, message.id, :played]
+      @read_queue[key] ||= PendingRead.new(chat, message, nil, @session_revision, source, nil, Diagnostics.current, monotonic, false, true)
+      process_reads unless @operation || @read_task
+    end
 
     def read_elapsed_ms(request) = ((monotonic - request.queued_at) * 1000).round
 
@@ -110,12 +119,12 @@ module Communicator
         @diagnostics.detail(:read_sync, :superseded, context: pending.first, reason: :manual_override)
       end
       @read_queue.delete_if do |key, request|
-        next false unless key.first == chat.key
+        next false unless key.first == chat.key && !request.played
         @diagnostics.detail(:read_queue, :superseded, context: request.context, phase: :cancel,
           reason: :manual_override, active: @reading == key, elapsed_ms: read_elapsed_ms(request), applied: false)
         true
       end
-      cancel_read_task if @reading&.first == chat.key
+      cancel_read_task if @reading&.first == chat.key && !@read_queue.key?(@reading)
     end
 
     def stale_read_reason(request, chat)
@@ -155,7 +164,9 @@ module Communicator
             log.with_context(request.context) do
               log.detail(:read_queue, :start, wait_ms: read_elapsed_ms(request), retry: request.worker_busy,
                 timeout_ms: timeout * 1000, route: source.is_a?(Beeper) ? :beeper : :direct)
-              if source.is_a?(Beeper)
+              if request.played
+                source.voice_played(chat, request.message, token)
+              elsif source.is_a?(Beeper)
                 source.read_message(chat, request.message, token, through: request.through)
               else
                 source.read_message(chat, request.message, token)
@@ -183,6 +194,10 @@ module Communicator
       if (reason = stale_read_reason(request, chat))
         result = reason == :no_session ? :session_changed : :stale
         return @diagnostics.detail(:read_apply, result, reason: reason, applied: false, elapsed_ms: elapsed)
+      end
+      if request.played
+        @diagnostics.record(:receipt, @diagnostics.trace_error(error), network: :whatsapp, error: error) if error
+        return
       end
       if !error && count.is_a?(WhatsApp::PartialRead)
         remaining = count.remaining

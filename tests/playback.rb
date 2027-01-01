@@ -20,7 +20,7 @@ module Communicator
 
     def initialize(file, stream: nil, label:, quiet:, autoplay:)
       media = file && !stream && File.file?(file) &&
-        (VideoFile.name?(File.basename(file)) || DownloadedFile.audio_name?(File.basename(file)))
+        (VideoFile.name?(File.basename(file)) || DownloadedFile.audio_name?(File.basename(file)) || File.basename(file) == "track.aac")
       raise "Invalid source or autoplay" unless quiet && !autoplay && (file == "mock-preview.opus" || (!file && stream) || media)
       @file = file
       @header = label
@@ -101,6 +101,7 @@ class PlaybackTest < Minitest::Test
         2.times { form.timer.call }
         assert_equal ["Nie można odtworzyć nagrania."], alerts
         assert_equal read_before, calls("read_message")
+        assert_equal 0, calls("played")
         refute_includes @hub.diagnostics.report, "point=playback_notify kind=voice mine="
         list.gesture(:key_space)
         refute_same failed, player
@@ -340,6 +341,47 @@ class PlaybackTest < Minitest::Test
     assert_nil player
   end
 
+  def test_whatsapp_sends_one_separate_receipt_on_progress_even_if_the_message_is_already_read
+    @pipe.unread = 0
+    @pipe.messages.first["unread"] = false
+    @chat = @chat.with(unread: 0)
+    @hub.inbox.set_unread(@chat.key, 0)
+    with_thread do |form, list|
+      list.gesture(:key_space)
+      form.timer.call
+      assert_equal 0, calls("played")
+      player.position = 0.1
+      form.timer.call
+      list.gesture(:key_space)
+      list.gesture(:key_space)
+      2.times { form.timer.call }
+      assert_equal 0, calls("read_message")
+      assert_equal [{ "op" => "played", "account" => @chat.account.id, "chat" => @chat.id, "id" => "m1" }],
+        @pipe.requests.select { |request| request["op"] == "played" }
+    end
+  end
+
+  def test_whatsapp_read_and_played_receipts_are_independent
+    with_thread do |form, list|
+      list.gesture(:key_space)
+      player.position = 0.1
+      4.times { form.timer.call }
+      assert_equal 1, calls("read_message")
+      assert_equal 1, calls("played")
+      assert_equal 0, @hub.inbox.chats.fetch(@chat.key).unread
+    end
+  end
+
+  def test_whatsapp_does_not_acknowledge_own_voice_messages
+    @pipe.messages.first.merge!("mine" => true, "unread" => false)
+    with_thread do |form, list|
+      list.gesture(:key_space)
+      player.position = 0.1
+      3.times { form.timer.call }
+      assert_equal 0, calls("played")
+    end
+  end
+
   def test_enter_plays_telegram_voice_without_prompt_and_acknowledges_only_actual_playback
     @hub.configure(["whatsapp"], false, false, transcription: @hub.transcription.merge("enter" => true))
     @hub.define_singleton_method(:direct_network) { |_| "telegram" }
@@ -412,6 +454,34 @@ class PlaybackTest < Minitest::Test
       assert sound.closed
       assert_nil player
     end
+  end
+
+  def test_large_voice_plays_from_the_private_file_until_closed
+    bytes = @sample + "x" * Document::MAX_BYTES
+    @pipe.messages.first.merge!("downloadable" => true, "media" => { "kind" => "voice", "bytes" => bytes.bytesize })
+    @pipe.define_singleton_method(:call) do |request, token, **options|
+      next super(request, token, **options) unless request["op"] == "voice"
+      @requests << request
+      path = File.join(Dir.tmpdir, "egk-transfer-#{request.fetch('transfer')}", "payload")
+      File.open(path, "wbx", 0o600) { |out| out.write(bytes) }
+      { "id" => request.fetch("id"), "transfer" => request.fetch("transfer"), "size" => bytes.bytesize }
+    end
+    sound = nil
+    with_thread do |form, list|
+      list.gesture(:key_space)
+      sound = player
+      assert sound.playing?
+      assert_nil sound.stream
+      assert_equal bytes, File.binread(sound.file)
+      list.gesture(:key_space)
+      assert sound.paused?
+      list.gesture(:key_space)
+      assert_same sound, player
+      assert_equal 1, calls("voice")
+      assert_equal 0, calls("read_message")
+    end
+    assert sound.closed
+    refute File.exist?(File.dirname(sound.file))
   end
 
   def test_space_toggles_the_same_stream_and_native_player_handles_modified_arrows
@@ -580,6 +650,19 @@ class PlaybackTest < Minitest::Test
       "\xff".b * 48, "ID3" + "\xff".b * 55, "MZ" + "0" * 100, aac + "a" * VoicePlayer::MAX_BYTES].each do |invalid|
       assert_equal :audio, assert_raises(Failure) { player.open(invalid, messenger: true) }.reason
     end
+  end
+
+  def test_playback_accepts_over_a_day_but_rejects_an_invalid_duration
+    controller = VoicePlayer.new
+    sound = Player.new(nil, stream: @sample, label: "", quiet: true, autoplay: false)
+    controller.define_singleton_method(:open_player) { |_| sound }
+    sound.duration = 86_401.25
+    assert_same sound, controller.open(@sample)
+    sound.duration = MediaInfo::MAX_SECONDS + 1
+    assert_equal :audio, assert_raises(Failure) { controller.open(@sample) }.reason
+    assert sound.closed
+  ensure
+    sound&.close
   end
 
   def test_invalid_duration_closes_unplayable_stream

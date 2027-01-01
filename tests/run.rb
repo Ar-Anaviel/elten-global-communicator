@@ -78,6 +78,7 @@ require_relative "../src/lib/communicator/messenger_probe"
 require_relative "../src/lib/communicator/messenger"
 require_relative "../src/lib/communicator/messenger_connection"
 require_relative "../src/lib/communicator/voice_fetch"
+require_relative "../src/lib/communicator/whatsapp_groups"
 require_relative "../src/lib/communicator/whatsapp"
 require_relative "../src/lib/communicator/connections"
 require_relative "../src/lib/communicator/whatsapp_login"
@@ -99,6 +100,8 @@ require_relative "../src/lib/communicator/live_calls"
 require_relative "../src/lib/communicator/forwarding"
 require_relative "../src/lib/communicator/message_deletion"
 require_relative "../src/lib/communicator/interrupted_drafts"
+require_relative "../src/lib/communicator/schedule_store"
+require_relative "../src/lib/communicator/scheduled_messages"
 require_relative "../src/lib/communicator/hub"
 require_relative "../src/lib/communicator/form_choices"
 require_relative "../src/lib/communicator/diagnostic_report"
@@ -109,6 +112,8 @@ require_relative "../src/lib/communicator/audio_devices"
 require_relative "../src/lib/communicator/sound_file"
 require_relative "../src/lib/communicator/sounds"
 require_relative "../src/lib/communicator/new_conversation_view"
+require_relative "../src/lib/communicator/schedule_view"
+require_relative "../src/lib/communicator/whatsapp_group_view"
 require_relative "../src/lib/communicator/media_storage_settings"
 require_relative "../src/lib/communicator/module_settings"
 require_relative "../src/lib/communicator/about"
@@ -541,7 +546,7 @@ class CommunicatorTest < Minitest::Test
     assert_equal %w[call_notifications call_preferences custom_without_theme enabled foreground_calls
       group_calls hide_empty_widget interface_language media_storage ms_auto newest_first notification_modules notification_types notifying previews routes show_changes
       sounds thread_updates transcription unread_only unread_sound voice_autoplay
-      wa_auto wa_typing whatsapp_voice_prefetch widget], @host.state.keys.sort
+      wa_auto wa_muted_mentions wa_typing whatsapp_voice_prefetch widget], @host.state.keys.sort
   end
 
   def test_no_disabled_network_after_refresh
@@ -765,6 +770,7 @@ require_relative "thread_actions"
 require_relative "conversations"
 require_relative "telegram_contacts"
 require_relative "new_conversation"
+require_relative "whatsapp_groups"
 require_relative "message_limits"
 require_relative "first_message_retry"
 require_relative "beeper_contacts"
@@ -829,3 +835,4 @@ require_relative "telegram_voice_library"
 require_relative "media_storage_settings"
 require_relative "media_replay"
 require_relative "media_cache"
+require_relative "scheduling"

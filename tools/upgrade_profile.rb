@@ -11,9 +11,9 @@ module EgkUpgradeProfile
       media_cache technical_log diagnostic_trace diagnostic_session diagnostics diagnostic_task diagnostic_worker
       secret_input whatsapp_build whisper_build faster_whisper whisper_models whisper bridge_runtime voice_channel
       whatsapp_pipe bridge_messages telegram_login messenger_build messenger_probe messenger messenger_connection
-      voice_fetch whatsapp connections message_reads live_history new_conversation connection_routes connection_problems
+      voice_fetch whatsapp_groups whatsapp connections message_reads live_history new_conversation connection_routes connection_problems
       resume_signals session_resume calls call_timeline call_audio call_preferences call_input voice_stream telegram_pcm
-      live_calls forwarding message_deletion interrupted_drafts hub form_choices release_history audio_devices sound_file
+      live_calls forwarding message_deletion interrupted_drafts schedule_store scheduled_messages hub form_choices release_history audio_devices sound_file
       sounds media_storage_settings].freeze
   PROFILE = "synthetic-upgrade"
   SECOND = "synthetic-override"

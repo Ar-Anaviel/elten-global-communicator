@@ -16,6 +16,82 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
+func TestPlayedReceiptOnlyForAnIncomingVoiceNote(t *testing.T) {
+	for _, mode := range []string{"direct", "group", "already_read", "mine", "audio", "video", "revoked", "locked",
+		"other_account", "replaced", "cancelled", "disabled", "unknown"} {
+		t.Run(mode, func(t *testing.T) {
+			s := offline(t)
+			s.phase, s.account = "ready", "0123456789abcdef0123456789abcdef"
+			self, sender := types.NewJID("1", types.DefaultUserServer), types.NewJID("2", types.DefaultUserServer)
+			s.client.Store.ID = &self
+			t.Cleanup(func() { s.client.Store.ID = nil })
+			chat := sender
+			if mode == "group" {
+				chat = types.NewJID("2-3", types.GroupServer)
+			}
+			thread := s.book.ensure(chat, 1)
+			entry := &item{message: message{ID: "note", Attachment: true, Media: mediaDetails("voice", 512, 3), Time: 2},
+				author: sender, download: &mediaDownload{}}
+			if mode == "mine" {
+				entry.Mine, entry.sent, entry.author = true, true, self
+			} else if mode == "audio" || mode == "video" {
+				entry.Media.Kind = mode
+			}
+			thread.insert(entry, mode != "already_read")
+			if mode == "revoked" {
+				entry.Deleted = true
+			} else if mode == "locked" {
+				s.book.locked[chat] = true
+			}
+			req := request{Op: "played", Chat: thread.ID, Account: s.account, ID: entry.ID}
+			var srv server
+			if srv.execute(req)["error"] != "offline" {
+				t.Fatal("invalid receipt frame")
+			}
+			bad := req
+			bad.Text = "private"
+			if srv.execute(bad)["error"] != "format" {
+				t.Fatal("accepted content")
+			}
+			if mode == "other_account" {
+				req.Account = "abcdef0123456789abcdef0123456789"
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			privacy := func(context.Context) types.PrivacySettings {
+				switch mode {
+				case "replaced":
+					other := *entry
+					thread.byID[entry.ID] = &other
+				case "cancelled":
+					cancel()
+				case "disabled":
+					return types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}
+				case "unknown":
+					return types.PrivacySettings{}
+				}
+				return types.PrivacySettings{ReadReceipts: types.PrivacySettingAll}
+			}
+			sent := 0
+			s.markRead = func(_ context.Context, ids []string, stamp time.Time, to, author types.JID, kinds ...types.ReceiptType) error {
+				sent++
+				if len(ids) != 1 || ids[0] != entry.ID || stamp.IsZero() || to != chat || author != sender ||
+					len(kinds) != 1 || kinds[0] != types.ReceiptTypePlayed {
+					t.Fatal("ordinary or misdirected receipt")
+				}
+				return nil
+			}
+			before, unread := thread.Unread, entry.Unread
+			reply := s.markPlayed(ctx, thread, req, privacy)
+			want := mode == "direct" || mode == "group" || mode == "already_read"
+			if sent > 1 || (sent == 1) != want || (reply["sent"] == true) != want ||
+				thread.Unread != before || entry.Unread != unread || thread.readMarkMS != 0 {
+				t.Fatal("wrong receipt or unread change", reply)
+			}
+		})
+	}
+}
+
 func TestEmptyChatReadIsExplicitAndBoundToSync(t *testing.T) {
 	for _, mode := range []string{"direct", "group", "cache", "reminder", "arrival", "echo", "owner", "newer", "replaced", "locked", "error", "cancel", "stale", "no_time", "future"} {
 		t.Run(mode, func(t *testing.T) {
