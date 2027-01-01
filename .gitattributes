@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.exe binary
+src/bin/*/egc-* binary
+src/bin/*/telegram/egc-* binary
+*.so binary
+*.dylib binary
+*.dll binary
+*.png binary
+*.ogg binary
+*.wav binary
+*.zip binary
+src/licenses/** -text

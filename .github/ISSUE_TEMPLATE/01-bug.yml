@@ -1,0 +1,96 @@
+name: Bug report
+description: Something fails or behaves incorrectly.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check existing issues, including closed ones. If you have already reported this in an EGK beta group, link the original discussion.
+        For a potential security issue, [use the private reporting form](https://github.com/Ar-Anaviel/elten-global-communicator/security/advisories/new).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Launch, settings and updates
+        - Sign-in, pairing and connections
+        - Keyboard, speech and braille
+        - Conversations and unread status
+        - Messages and replies
+        - Voice messages and playback
+        - Attachments and media
+        - Voice calls
+        - Notifications and the home screen widget
+        - Translation
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: Messaging service
+      multiple: true
+      options:
+        - WhatsApp
+        - Telegram
+        - Messenger
+        - General EGK behaviour
+    validations:
+      required: true
+  - type: checkboxes
+    id: regression
+    attributes:
+      label: Regression
+      options:
+        - label: This used to work in an earlier build.
+  - type: input
+    id: summary
+    attributes:
+      label: Short description
+      description: Summarise one problem or closely related topic in a sentence.
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection method
+      options:
+        - Direct
+        - Beeper Desktop
+        - Both
+        - Not applicable or unsure
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: EGK version, Elten version and operating system
+      placeholder: EGK 0.6.58 build 197, Elten 3.0.6, Windows 11 x64
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the starting view, exact keys or actions, and how often the problem occurs.
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include any message spoken by Elten or displayed in the interface.
+  - type: textarea
+    id: comments
+    attributes:
+      label: Comments
+      description: If this is a regression, which version last worked?
+  - type: textarea
+    id: diagnostic_log
+    attributes:
+      label: Relevant log entries
+      description: Include a short, anonymised excerpt only if helpful. Remove personal data, message content, login codes, keys and private links.
+      render: text

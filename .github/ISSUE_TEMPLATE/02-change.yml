@@ -1,0 +1,62 @@
+name: Behaviour change proposal
+description: Suggest a different way for an existing feature to work.
+title: "[change] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check existing issues, including closed ones. If you have already reported this in an EGK beta group, link the original discussion.
+        For a potential security issue, [use the private reporting form](https://github.com/Ar-Anaviel/elten-global-communicator/security/advisories/new).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Launch, settings and updates
+        - Sign-in, pairing and connections
+        - Keyboard, speech and braille
+        - Conversations and unread status
+        - Messages and replies
+        - Voice messages and playback
+        - Attachments and media
+        - Voice calls
+        - Notifications and the home screen widget
+        - Translation
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: Messaging service
+      multiple: true
+      options:
+        - WhatsApp
+        - Telegram
+        - Messenger
+        - General EGK behaviour
+    validations:
+      required: true
+  - type: input
+    id: summary
+    attributes:
+      label: Short description
+      description: Summarise one problem or closely related topic in a sentence.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current behaviour
+      description: How do you use this feature now?
+  - type: textarea
+    id: proposed
+    attributes:
+      label: Proposed behaviour
+      description: What should change and what should stay the same?
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Rationale and comments
+      description: What would this improve for you or other users?

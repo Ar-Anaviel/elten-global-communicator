@@ -1,0 +1,247 @@
+{
+  "bin/windows-x64/egc-whatsapp.exe": {
+    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "toolchain": "go1.27.5",
+    "os": "windows",
+    "arch": "amd64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w",
+      "-modfile=../../tmp/voice/voice.mod",
+      "-overlay=../../tmp/voice/overlay.json",
+      "-tags",
+      "egk_voice"
+    ],
+    "sha256": "d606901068aa44163626976f30843e2eb9908c387bc241e1a15323650f5f0cbf"
+  },
+  "bin/windows-x64/egc-messenger.exe": {
+    "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
+    "toolchain": "go1.27.5",
+    "os": "windows",
+    "arch": "amd64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "dd2dea76f30eac5198326267abe9789f76d62c25b7ba947434d425b049c65c94"
+  },
+  "bin/windows-x64/telegram/egc-telegram.exe": {
+    "sources": "dc07d3303403b6d61dc49425ca026f8e26ddba9e4aba2825232dc258a6023ca1",
+    "toolchain": "go1.27.5",
+    "os": "windows",
+    "arch": "amd64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "7e1643e8564c6a192fed90d9542cc49ff30186865b51f6ae720c823d866105b0"
+  },
+  "bin/osx-arm64/egc-whatsapp": {
+    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "toolchain": "go1.27.5",
+    "os": "darwin",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w",
+      "-modfile=../../tmp/voice/voice.mod",
+      "-overlay=../../tmp/voice/overlay.json",
+      "-tags",
+      "egk_voice"
+    ],
+    "sha256": "b081133809faca0524ffc49427d8c08ce2c0f035abf05a29e7bf02e540712643"
+  },
+  "bin/osx-arm64/egc-messenger": {
+    "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
+    "toolchain": "go1.27.5",
+    "os": "darwin",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "f02d1fc78279ace2c6c242a4cab3dfd7cb2b797274f0b1c76fd5b2b8db7d07e0"
+  },
+  "bin/osx-arm64/telegram/egc-telegram": {
+    "sources": "dc07d3303403b6d61dc49425ca026f8e26ddba9e4aba2825232dc258a6023ca1",
+    "toolchain": "go1.27.5",
+    "os": "darwin",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "19c468fb854e065a28d6e270116bfb8d46756b8162e9be7f96ca5de7330f8a84"
+  },
+  "bin/windows-arm64/egc-whatsapp.exe": {
+    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "toolchain": "go1.27.5",
+    "os": "windows",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w",
+      "-modfile=../../tmp/voice/voice.mod",
+      "-overlay=../../tmp/voice/overlay.json",
+      "-tags",
+      "egk_voice"
+    ],
+    "sha256": "f706bd2dffa9b782419eb4e5b9bf4b4fdfb3e2ea19ad2af87ad944a73e8460c6"
+  },
+  "bin/windows-arm64/egc-messenger.exe": {
+    "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
+    "toolchain": "go1.27.5",
+    "os": "windows",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "133ca3623e100917c6eaf41013ed06fa1dae841da91449dc97854902fc363d94"
+  },
+  "bin/windows-arm64/telegram/egc-telegram.exe": {
+    "sources": "dc07d3303403b6d61dc49425ca026f8e26ddba9e4aba2825232dc258a6023ca1",
+    "toolchain": "go1.27.5",
+    "os": "windows",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "3019a7cfc9fa11a58845232d6fe5b0ba56f85895534cc6ce566d60747dea1599"
+  },
+  "bin/linux-x64/egc-whatsapp": {
+    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "toolchain": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w",
+      "-modfile=../../tmp/voice/voice.mod",
+      "-overlay=../../tmp/voice/overlay.json",
+      "-tags",
+      "egk_voice"
+    ],
+    "sha256": "83f6f4878fa7f5564da9b6763503bbbb547d95701eb4ea5b4fc25d1523aab43a"
+  },
+  "bin/linux-x64/egc-messenger": {
+    "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
+    "toolchain": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "09fd9f32773aab22ec8953dca6ae16599146154d0d86db6e553f8c1846a2c611"
+  },
+  "bin/linux-x64/telegram/egc-telegram": {
+    "sources": "dc07d3303403b6d61dc49425ca026f8e26ddba9e4aba2825232dc258a6023ca1",
+    "toolchain": "go1.27.5",
+    "os": "linux",
+    "arch": "amd64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "e2d764c13ac7a01a7afbd110f56486e20a5afa422a6ed87f0f2bccad57bd19fd"
+  },
+  "bin/linux-arm64/egc-whatsapp": {
+    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "toolchain": "go1.27.5",
+    "os": "linux",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w",
+      "-modfile=../../tmp/voice/voice.mod",
+      "-overlay=../../tmp/voice/overlay.json",
+      "-tags",
+      "egk_voice"
+    ],
+    "sha256": "6667d0a16816c8617fcee22df11909941ee43af7947f47213f2fac9adc643b14"
+  },
+  "bin/linux-arm64/egc-messenger": {
+    "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
+    "toolchain": "go1.27.5",
+    "os": "linux",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "ebe40313f1b30c48f340f69bdbd6b4e4aa3cf33937df868aa3410ca4e93611d1"
+  },
+  "bin/linux-arm64/telegram/egc-telegram": {
+    "sources": "dc07d3303403b6d61dc49425ca026f8e26ddba9e4aba2825232dc258a6023ca1",
+    "toolchain": "go1.27.5",
+    "os": "linux",
+    "arch": "arm64",
+    "cgo": "0",
+    "flags": [
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-ldflags",
+      "-s -w"
+    ],
+    "sha256": "eb65287db9381350f213e83bccb69a21b8195c904a89683b835f4cd01323c830"
+  }
+}

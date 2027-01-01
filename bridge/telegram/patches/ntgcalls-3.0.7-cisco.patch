@@ -1,0 +1,1803 @@
+diff --git a/cmake/FindOpenH264.cmake b/cmake/FindOpenH264.cmake
+--- a/cmake/FindOpenH264.cmake
++++ b/cmake/FindOpenH264.cmake
+@@ -1,43 +1,10 @@
+-set(OPENH264_DIR ${DEPS_DIR}/openh264)
+-set(OPENH264_SRC ${OPENH264_DIR}/src)
+-set(OPENH264_GIT https://github.com/pytgcalls/openh264)
+-set(OPENH264_LIB ${CMAKE_STATIC_LIBRARY_PREFIX}openh264${CMAKE_STATIC_LIBRARY_SUFFIX})
+-
+-if(NOT TARGET cisco::OpenH264)
+-    if (LINUX_ARM64)
+-        set(PLATFORM ${LINUX_PLATFORM})
+-        set(ARCHIVE_FORMAT .tar.gz)
+-        set(ARCH arm64)
+-    elseif (LINUX_x86_64)
+-        set(PLATFORM ${LINUX_PLATFORM})
+-        set(ARCHIVE_FORMAT .tar.gz)
+-        set(ARCH x86_64)
+-    elseif (MACOS_ARM64)
+-        set(PLATFORM macos)
+-        set(ARCHIVE_FORMAT .tar.gz)
+-        set(ARCH arm64)
+-    elseif (WINDOWS_x86_64)
+-        set(PLATFORM windows)
+-        set(ARCHIVE_FORMAT .zip)
+-        set(ARCH x86_64)
+-    else ()
+-        message(STATUS "OpenH264 is not supported on ${CMAKE_SYSTEM_NAME} with ${CMAKE_HOST_SYSTEM_PROCESSOR}")
+-        return()
+-    endif ()
+-
+-    GetProperty("version.openh264" OPENH264_VERSION)
+-    message(STATUS "openh264 v${OPENH264_VERSION}")
+-
+-    set(FILE_NAME openh264.${PLATFORM}-${ARCH}${ARCHIVE_FORMAT})
+-
+-    DownloadProject(
+-        URL ${OPENH264_GIT}/releases/download/v${OPENH264_VERSION}/${FILE_NAME}
+-        DOWNLOAD_DIR ${OPENH264_DIR}/download
+-        SOURCE_DIR ${OPENH264_SRC}
+-    )
+-    add_library(cisco::OpenH264 STATIC IMPORTED GLOBAL)
+-
+-    set_target_properties(cisco::OpenH264 PROPERTIES
+-            INTERFACE_INCLUDE_DIRECTORIES "${OPENH264_SRC}/include"
+-            IMPORTED_LOCATION "${OPENH264_SRC}/lib/${OPENH264_LIB}")
+-endif ()
++# Only the versioned Cisco headers are a build input. The EGK host
++# supplies the verified module's entry points after user opt-in.
++if(NOT ANDROID)
++    set(OPENH264_HEADERS "${DEPS_DIR}/openh264/src/include")
++    foreach(header codec_api.h codec_ver.h codec_app_def.h codec_def.h)
++        if(NOT EXISTS "${OPENH264_HEADERS}/wels/${header}")
++            message(FATAL_ERROR "Missing OpenH264 SDK header: ${header}")
++        endif()
++    endforeach()
++endif()
+diff --git a/cmake/ThirdPartyNotices.cmake b/cmake/ThirdPartyNotices.cmake
+--- a/cmake/ThirdPartyNotices.cmake
++++ b/cmake/ThirdPartyNotices.cmake
+@@ -102,8 +102,8 @@ add_notice(NAME "libva" VERSION 2.24.1 LICENSE "MIT"
+ add_notice(NAME "libvdpau" VERSION 1.5 LICENSE "MIT"
+     UPSTREAM https://gitlab.freedesktop.org/vdpau/libvdpau BUILD https://github.com/pytgcalls/ffmpeg
+     PLATFORMS "Linux" URL https://gitlab.freedesktop.org/vdpau/libvdpau/-/raw/{version}/COPYING)
+-add_notice(NAME "OpenH264" VERSION_KEY version.openh264 LICENSE "BSD-2-Clause"
+-    UPSTREAM https://github.com/cisco/openh264 BUILD https://github.com/pytgcalls/openh264
++add_notice(NAME "OpenH264 headers" VERSION_KEY version.openh264 LICENSE "BSD-2-Clause"
++    UPSTREAM https://github.com/cisco/openh264
+     PLATFORMS "Linux, macOS, Windows" URL https://raw.githubusercontent.com/cisco/openh264/v{version}/LICENSE)
+ add_notice(NAME "GLib" VERSION_KEY version.glib LICENSE "LGPL-2.1-or-later"
+     UPSTREAM https://github.com/GNOME/glib BUILD https://github.com/pytgcalls/glib
+@@ -192,7 +192,7 @@ FFmpeg and GLib are licensed under the LGPL-2.1-or-later and are statically link
+
+ ## Patent notice
+
+-NTgCalls includes H.264 and HEVC codec implementations (OpenH264, FFmpeg). These formats may be covered by patents in some jurisdictions. The OpenH264 library in these binaries is built from source and is **not** the binary distributed by Cisco, so Cisco's patent license for its OpenH264 binaries does not apply to it. You are responsible for obtaining any patent licenses required where you use or distribute these binaries.
++This EGK build uses OpenH264 headers only. H.264 encoding and decoding require a separately obtained Cisco binary, subject to Cisco's terms. No OpenH264 binary is included in NTgCalls. The bundled FFmpeg configuration does not provide H.264 or HEVC decoders.
+
+ ## License texts
+
+diff --git a/targets/c/ntgcalls.h.tpl b/targets/c/ntgcalls.h.tpl
+--- a/targets/c/ntgcalls.h.tpl
++++ b/targets/c/ntgcalls.h.tpl
+@@ -132,6 +132,11 @@ typedef struct @{me.valtl|type|snake}_entry {
+ @end
+ typedef struct ntg_instance ntg_instance;
+
++// Optional, before the first instance. On success the host keeps the
++// verified Cisco module loaded until process exit.
++NTG_C_EXPORT int ntg_egk_set_openh264(void* createEncoder, void* destroyEncoder,
++                                     void* createDecoder, void* destroyDecoder);
++
+ NTG_C_EXPORT ntg_instance* ntg_instance_create(void);
+ NTG_C_EXPORT void ntg_instance_destroy(ntg_instance* handle);
+
+diff --git a/targets/c/ntgcalls_c.cpp.tpl b/targets/c/ntgcalls_c.cpp.tpl
+--- a/targets/c/ntgcalls_c.cpp.tpl
++++ b/targets/c/ntgcalls_c.cpp.tpl
+@@ -29,6 +29,9 @@
+
+ #include <ntgcalls/ntgcalls.hpp>
+ #include <ntgcalls/exceptions.hpp>
++#ifndef IS_ANDROID
++#include <wrtc/video_factory/software/openh264/cisco_module.hpp>
++#endif
+
+ #include "ntgcalls.h"
+ #include "support/ntg_support.hpp"
+@@ -277,8 +280,25 @@ extern "C" NTG_C_EXPORT void ntg_bytes_free(void* value) {
+     free(value);
+ }
+
++extern "C" NTG_C_EXPORT int ntg_egk_set_openh264(void* createEncoder, void* destroyEncoder,
++                                                 void* createDecoder, void* destroyDecoder) {
++#ifndef IS_ANDROID
++    try {
++        return openh264::bind_module(createEncoder, destroyEncoder, createDecoder, destroyDecoder) ? 0 : -1;
++    } catch (...) {
++        return -1;
++    }
++#else
++    return -1;
++#endif
++}
++
+ @for c in classes
+ extern "C" NTG_C_EXPORT ntg_instance* ntg_instance_create(void) {
++#ifndef IS_ANDROID
++    // Freeze the selected codec set before any instance starts workers.
++    (void)openh264::module_available();
++#endif
+     auto* inst = new ntg_instance();
+     inst->impl = new @{c.cpp}();
+ @for cb in callbacks
+diff --git a/wrtc/CMakeLists.txt b/wrtc/CMakeLists.txt
+--- a/wrtc/CMakeLists.txt
++++ b/wrtc/CMakeLists.txt
+@@ -19,5 +19,5 @@ setup_platform_flags(wrtc ON)
+ target_link_libraries(wrtc PUBLIC ffmpeg::avcodec ffmpeg::avformat ffmpeg::avutil ffmpeg::swresample)
+
+ if (NOT ANDROID)
+-    target_link_libraries(wrtc PRIVATE cisco::OpenH264)
++    target_include_directories(wrtc PRIVATE "${OPENH264_HEADERS}")
+ endif ()
+diff --git a/wrtc/include/wrtc/interfaces/mtproto/video_streaming_decoder_state.hpp b/wrtc/include/wrtc/interfaces/mtproto/video_streaming_decoder_state.hpp
+--- a/wrtc/include/wrtc/interfaces/mtproto/video_streaming_decoder_state.hpp
++++ b/wrtc/include/wrtc/interfaces/mtproto/video_streaming_decoder_state.hpp
+@@ -14,6 +14,10 @@ extern "C" {
+ namespace wrtc::interfaces::mtproto {
+
+     class VideoStreamingDecoderState {
++#ifndef IS_ANDROID
++        class CiscoStream;
++        std::unique_ptr<CiscoStream> h264_;
++#endif
+         AVCodecContext* codec_context_ = nullptr;
+         AVCodecParameters* parameters_ = nullptr;
+         AVRational timebase_;
+diff --git a/wrtc/include/wrtc/video_factory/software/openh264/cisco_module.hpp b/wrtc/include/wrtc/video_factory/software/openh264/cisco_module.hpp
+new file mode 100644
+--- /dev/null
++++ b/wrtc/include/wrtc/video_factory/software/openh264/cisco_module.hpp
+@@ -0,0 +1,43 @@
++#pragma once
++
++#ifndef IS_ANDROID
++#include <cstddef>
++#include <cstdint>
++
++class ISVCEncoder;
++class ISVCDecoder;
++
++namespace openh264 {
++    bool bind_module(void* create_encoder, void* destroy_encoder,
++                     void* create_decoder, void* destroy_decoder);
++    bool module_available();
++    ISVCEncoder* create_encoder();
++    void destroy_encoder(ISVCEncoder* encoder);
++
++    // Cisco owns the planes until the next decode, flush or reset. Each
++    // stream copies its own picture before returning it to WebRTC or MTProto.
++    struct Picture {
++        unsigned char* planes[3]{};
++        int width{}, height{}, stride_y{}, stride_uv{};
++        int64_t pts{};
++    };
++
++    class CiscoDecoder final {
++        ISVCDecoder* decoder_ = nullptr;
++
++    public:
++        enum class Result { frame, pending, error };
++
++        CiscoDecoder() = default;
++        CiscoDecoder(const CiscoDecoder&) = delete;
++        CiscoDecoder& operator=(const CiscoDecoder&) = delete;
++        ~CiscoDecoder();
++
++        bool open();
++        void close();
++        bool ready() const { return decoder_ != nullptr; }
++        Result decode(Picture& output, const uint8_t* data, size_t size, int64_t pts);
++        Result flush(Picture& output);
++    };
++}
++#endif
+diff --git a/wrtc/include/wrtc/video_factory/software/openh264/h264_color_space.hpp b/wrtc/include/wrtc/video_factory/software/openh264/h264_color_space.hpp
+deleted file mode 100644
+--- a/wrtc/include/wrtc/video_factory/software/openh264/h264_color_space.hpp
++++ /dev/null
+@@ -1,19 +0,0 @@
+-//
+-// Created by Lauren on 06/11/24.
+-//
+-
+-#pragma once
+-
+-#ifndef IS_ANDROID
+-#include <api/video/color_space.h>
+-
+-extern "C" {
+-#include <libavcodec/avcodec.h>
+-}
+-
+-namespace openh264 {
+-
+-    webrtc::ColorSpace extract_h264_color_space(const AVCodecContext* codec);
+-
+-} // openh264
+-#endif
+diff --git a/wrtc/include/wrtc/video_factory/software/openh264/h264_decoder.hpp b/wrtc/include/wrtc/video_factory/software/openh264/h264_decoder.hpp
+--- a/wrtc/include/wrtc/video_factory/software/openh264/h264_decoder.hpp
++++ b/wrtc/include/wrtc/video_factory/software/openh264/h264_decoder.hpp
+@@ -7,37 +7,8 @@
+ #ifndef IS_ANDROID
+ #include <api/video_codecs/video_decoder.h>
+ #include <common_video/h264/h264_bitstream_parser.h>
+-#include <common_video/include/video_frame_buffer_pool.h>
+-#include <wrtc/utils/binary.hpp>
++#include <wrtc/video_factory/software/openh264/cisco_module.hpp>
+
+-extern "C" {
+-#include <libavcodec/avcodec.h>
+-}
+-
+-struct AVCodecContextDeleter {
+-    void operator()(AVCodecContext* ptr) const {
+-        avcodec_free_context(&ptr);
+-    }
+-};
+-
+-struct AVFrameDeleter {
+-    void operator()(AVFrame* ptr) const {
+-        av_frame_free(&ptr);
+-    }
+-};
+-
+-struct ScopedPtrAVFreePacket {
+-    void operator()(AVPacket* packet) const {
+-        av_packet_free(&packet);
+-    }
+-};
+-
+-typedef std::unique_ptr<AVPacket, ScopedPtrAVFreePacket> ScopedAVPacket;
+-
+-inline ScopedAVPacket make_scoped_av_packet() {
+-    ScopedAVPacket packet(av_packet_alloc());
+-    return packet;
+-}
+
+ namespace openh264 {
+
+@@ -48,10 +19,8 @@ namespace openh264 {
+             H264DecoderEventMax = 16,
+         };
+
+-        std::unique_ptr<AVCodecContext, AVCodecContextDeleter> av_context_;
++        CiscoDecoder decoder_;
+         webrtc::H264BitstreamParser h264_bitstream_parser_;
+-        std::unique_ptr<AVFrame, AVFrameDeleter> av_frame_;
+-        webrtc::VideoFrameBufferPool ffmpeg_buffer_pool_;
+         webrtc::DecodedImageCallback* decoded_image_callback_;
+         bool has_reported_init_;
+         bool has_reported_error_;
+@@ -60,12 +29,6 @@ namespace openh264 {
+
+         void report_error();
+
+-        static int av_get_buffer2(AVCodecContext* context, AVFrame* av_frame, int flags);
+-
+-        static void av_free_buffer2(void* opaque, bytes::byte*);
+-
+-        bool is_initialized() const;
+-
+     public:
+         H264Decoder();
+
+diff --git a/wrtc/include/wrtc/video_factory/software/openh264/h264_encoder.hpp b/wrtc/include/wrtc/video_factory/software/openh264/h264_encoder.hpp
+--- a/wrtc/include/wrtc/video_factory/software/openh264/h264_encoder.hpp
++++ b/wrtc/include/wrtc/video_factory/software/openh264/h264_encoder.hpp
+@@ -56,7 +56,7 @@ namespace openh264 {
+
+         static std::optional<webrtc::ScalabilityMode> scalability_mode_from_temporal_layers(int num_temporal_layers);
+
+-        [[nodiscard]] SEncParamExt create_encoder_params(size_t i) const;
++        [[nodiscard]] std::optional<SEncParamExt> create_encoder_params(size_t i) const;
+
+         static int number_of_threads(std::optional<int> encoder_thread_limit, int width, int height, int number_of_cores);
+
+diff --git a/wrtc/include/wrtc/video_factory/video_decoder_factory.hpp b/wrtc/include/wrtc/video_factory/video_decoder_factory.hpp
+--- a/wrtc/include/wrtc/video_factory/video_decoder_factory.hpp
++++ b/wrtc/include/wrtc/video_factory/video_decoder_factory.hpp
+@@ -11,7 +11,6 @@ namespace wrtc::video_factory {
+
+     class VideoDecoderFactory final: public webrtc::VideoDecoderFactory {
+         std::vector<VideoDecoderConfig> decoders_;
+-        mutable std::vector<std::vector<webrtc::SdpVideoFormat>> formats_;
+         mutable std::mutex mutex_;
+
+     public:
+diff --git a/wrtc/include/wrtc/video_factory/video_encoder_factory.hpp b/wrtc/include/wrtc/video_factory/video_encoder_factory.hpp
+--- a/wrtc/include/wrtc/video_factory/video_encoder_factory.hpp
++++ b/wrtc/include/wrtc/video_factory/video_encoder_factory.hpp
+@@ -12,7 +12,6 @@ namespace wrtc::video_factory {
+
+     class VideoEncoderFactory final: public webrtc::VideoEncoderFactory {
+         std::vector<VideoEncoderConfig> encoders_;
+-        mutable std::vector<std::vector<webrtc::SdpVideoFormat>> formats_;
+         mutable std::mutex mutex_;
+
+     public:
+diff --git a/wrtc/src/interfaces/group_connection.cpp b/wrtc/src/interfaces/group_connection.cpp
+--- a/wrtc/src/interfaces/group_connection.cpp
++++ b/wrtc/src/interfaces/group_connection.cpp
+@@ -2,6 +2,9 @@
+ // Created by Lauren on 01/10/24.
+ //
+
++#include <algorithm>
++#include <array>
++#include <charconv>
+ #include <random>
+ #include <modules/rtp_rtcp/source/rtp_header_extensions.h>
+ #include <p2p/base/dtls_transport.h>
+@@ -14,6 +17,46 @@
+ #include <wrtc/models/simulcast_layer.hpp>
+
+ namespace wrtc::interfaces {
++    namespace {
++        // The group server sends a fixed payload table, not a negotiated SDP
++        // answer. Only install codecs supported by the local WebRTC factory.
++        // Retain the server's IDs, including RTX entries preceding their codec.
++        void filter_group_video(std::vector<models::PayloadType>& payloads,
++                                const std::vector<webrtc::SdpVideoFormat>& formats) {
++            std::array<bool, 128> primary{}, seen{};
++            if (payloads.size() > primary.size()) {
++                payloads.clear();
++                return;
++            }
++            for (const auto& payload : payloads) {
++                if (payload.id < 0 || payload.id > 127 || seen[payload.id]) {
++                    payloads.clear();
++                    return;
++                }
++                seen[payload.id] = true;
++                if (!absl::EqualsIgnoreCase(payload.name, webrtc::kVp8CodecName) &&
++                    !absl::EqualsIgnoreCase(payload.name, webrtc::kVp9CodecName) &&
++                    !absl::EqualsIgnoreCase(payload.name, webrtc::kH264CodecName)) continue;
++                const webrtc::CodecParameterMap params(payload.parameters.begin(), payload.parameters.end());
++                const webrtc::SdpVideoFormat offered(payload.name, params);
++                primary[payload.id] = std::ranges::any_of(formats, [&](const auto& local) {
++                    return local.IsSameCodec(offered);
++                });
++            }
++            std::erase_if(payloads, [&](const models::PayloadType& payload) {
++                if (!absl::EqualsIgnoreCase(payload.name, "rtx")) return !primary[payload.id];
++                for (const auto& [key, value] : payload.parameters) {
++                    if (key != "apt") continue;
++                    unsigned int id = 0;
++                    const auto end = value.data() + value.size();
++                    const auto [ptr, error] = std::from_chars(value.data(), end, id);
++                    return error != std::errc{} || ptr != end || id >= primary.size() || !primary[id];
++                }
++                return true;
++            });
++        }
++    }
++
+     GroupConnection::GroupConnection(const bool is_presentation, const bool is_conference):
+     is_presentation_(is_presentation),
+     is_conference_(is_conference) {}
+@@ -385,7 +428,9 @@ namespace wrtc::interfaces {
+         (void) request_participants_callback_(std::move(request));
+     }
+
+-    void GroupConnection::create_channels(const ResponsePayload::Media& media) {
++    void GroupConnection::create_channels(const ResponsePayload::Media& offered) {
++        auto media = offered;
++        filter_group_video(media.video_payload_types, factory_->get_supported_video_formats());
+         const std::weak_ptr weak(shared_from_this());
+         network_thread().BlockingCall([weak, &media] {
+             const auto strong = std::static_pointer_cast<GroupConnection>(weak.lock());
+@@ -393,13 +438,15 @@ namespace wrtc::interfaces {
+                 return;
+             }
+             strong->media_config_ = media;
++            strong->payload_type_mapping_.clear();
++            if (media.audio_payload_types.empty()) {
++                strong->payload_type_mapping_[111] = media::FrameTransformer::PayloadType::Opus;
++            }
+             for (const auto& payload_type : media.video_payload_types) {
+                 if (absl::EqualsIgnoreCase(payload_type.name, webrtc::kH264CodecName)) {
+                     strong->payload_type_mapping_[payload_type.id] = media::FrameTransformer::PayloadType::H264;
+                 } else if (absl::EqualsIgnoreCase(payload_type.name, webrtc::kVp8CodecName)) {
+                     strong->payload_type_mapping_[payload_type.id] = media::FrameTransformer::PayloadType::VP8;
+-                } else {
+-                    strong->payload_type_mapping_.erase(payload_type.id);
+                 }
+             }
+             for (const auto& payload_type : media.audio_payload_types) {
+@@ -430,6 +477,10 @@ namespace wrtc::interfaces {
+             );
+         }
+
++        if (media.video_payload_types.empty()) {
++            video_channel_.reset();
++            return;
++        }
+         if (video_channel_ && video_channel_->ssrc() != outgoing_video_ssrc_) {
+             video_channel_ = nullptr;
+         }
+@@ -484,6 +535,9 @@ namespace wrtc::interfaces {
+                     return 0;
+                 }
+             }
++            if (!strong->mtproto_stream_ && strong->media_config_.video_payload_types.empty()) {
++                return 0;
++            }
+             models::MediaContent media_content;
+             media_content.type = models::MediaContent::Type::Video;
+             media_content.user_id = user_id;
+diff --git a/wrtc/src/interfaces/media/channels/outgoing_video_channel.cpp b/wrtc/src/interfaces/media/channels/outgoing_video_channel.cpp
+--- a/wrtc/src/interfaces/media/channels/outgoing_video_channel.cpp
++++ b/wrtc/src/interfaces/media/channels/outgoing_video_channel.cpp
+@@ -2,6 +2,7 @@
+ // Created by Lauren on 02/04/24.
+ //
+
++#include <algorithm>
+ #include <set>
+ #include <api/video/builtin_video_bitrate_allocator_factory.h>
+ #include <wrtc/interfaces/native_connection.hpp>
+@@ -33,7 +34,7 @@ namespace wrtc::interfaces::media::channels {
+         network_thread.BlockingCall([&] {
+             channel_->SetRtpTransport(rtp_transport);
+         });
+-        std::vector<webrtc::Codec> unsorted_codecs;
++        std::vector<webrtc::Codec> codecs;
+         for (const auto& [id, name, clockrate, channels, feedbackTypes, parameters] : media_content.payload_types) {
+             webrtc::Codec codec = webrtc::CreateVideoCodec(id, name);
+             for (const auto& [fst, snd] : parameters) {
+@@ -42,24 +43,11 @@ namespace wrtc::interfaces::media::channels {
+             for (const auto& [type, subtype] : feedbackTypes) {
+                 codec.AddFeedbackParam(webrtc::FeedbackParam(type, subtype));
+             }
+-            unsorted_codecs.push_back(std::move(codec));
+-        }
+-        const std::vector<std::string> codec_preferences = {
+-            webrtc::kH264CodecName
+-        };
+-        std::vector<webrtc::Codec> codecs;
+-        for (const auto& name : codec_preferences) {
+-            for (const auto& codec : unsorted_codecs) {
+-                if (codec.name == name) {
+-                    codecs.push_back(codec);
+-                }
+-            }
+-        }
+-        for (const auto& codec : unsorted_codecs) {
+-            if (std::ranges::find(codecs, codec) == codecs.end()) {
+-                codecs.push_back(codec);
+-            }
++            codecs.push_back(std::move(codec));
+         }
++        std::stable_partition(codecs.begin(), codecs.end(), [](const auto& codec) {
++            return codec.name == webrtc::kH264CodecName;
++        });
+
+         auto outgoing_video_description = std::make_unique<webrtc::VideoContentDescription>();
+         for (const auto& rtp_extension : media_content.rtp_extensions) {
+diff --git a/wrtc/src/interfaces/mtproto/audio_streaming_part_persistent_decoder_state.cpp b/wrtc/src/interfaces/mtproto/audio_streaming_part_persistent_decoder_state.cpp
+--- a/wrtc/src/interfaces/mtproto/audio_streaming_part_persistent_decoder_state.cpp
++++ b/wrtc/src/interfaces/mtproto/audio_streaming_part_persistent_decoder_state.cpp
+@@ -8,9 +8,10 @@
+ namespace wrtc::interfaces::mtproto {
+     AudioStreamingPartPersistentDecoderState::AudioStreamingPartPersistentDecoderState(const AVCodecParameters* codec_parameters, const AVRational time_base): time_base_(time_base) {
+         wrapped_codec_parameters_ = std::make_unique<WrappedCodecParameters>(codec_parameters);
+-        if (const AVCodec* codec = avcodec_find_decoder(codec_parameters->codec_id)) {
++        if (const AVCodec* codec = avcodec_find_decoder(codec_parameters->codec_id);
++            codec && codec->type == AVMEDIA_TYPE_AUDIO && codec_parameters->codec_type == AVMEDIA_TYPE_AUDIO) {
+             codec_context_ = avcodec_alloc_context3(codec);
+-            if (avcodec_parameters_to_context(codec_context_, codec_parameters) < 0) {
++            if (!codec_context_ || avcodec_parameters_to_context(codec_context_, codec_parameters) < 0) {
+                 avcodec_free_context(&codec_context_);
+                 codec_context_ = nullptr;
+             } else {
+diff --git a/wrtc/src/interfaces/mtproto/video_streaming_decoder_state.cpp b/wrtc/src/interfaces/mtproto/video_streaming_decoder_state.cpp
+--- a/wrtc/src/interfaces/mtproto/video_streaming_decoder_state.cpp
++++ b/wrtc/src/interfaces/mtproto/video_streaming_decoder_state.cpp
+@@ -4,11 +4,97 @@
+
+ #include <wrtc/interfaces/mtproto/video_streaming_decoder_state.hpp>
+
++#ifndef IS_ANDROID
++#include <wrtc/video_factory/software/openh264/cisco_module.hpp>
++extern "C" {
++#include <libavcodec/bsf.h>
++#include <libavutil/imgutils.h>
++}
++#endif
++
+ namespace wrtc::interfaces::mtproto {
++#ifndef IS_ANDROID
++    // Telegram channel streams may contain length-prefixed H.264 in MP4.
++    // FFmpeg converts the packet framing only. Cisco decodes the video.
++    class VideoStreamingDecoderState::CiscoStream final {
++        AVBSFContext* filter_ = nullptr;
++        AVPacket* packet_ = nullptr;
++        openh264::CiscoDecoder decoder_;
++
++    public:
++        ~CiscoStream() {
++            av_packet_free(&packet_);
++            av_bsf_free(&filter_);
++        }
++
++        bool open(const AVCodecParameters* parameters, AVRational timebase) {
++            if (!openh264::module_available()) return false;
++            const auto* filter = av_bsf_get_by_name("h264_mp4toannexb");
++            if (!filter || av_bsf_alloc(filter, &filter_) < 0 ||
++                avcodec_parameters_copy(filter_->par_in, parameters) < 0) return false;
++            filter_->time_base_in = timebase;
++            if (av_bsf_init(filter_) < 0) return false;
++            packet_ = av_packet_alloc();
++            return packet_ && decoder_.open();
++        }
++
++        int send(const AVPacket* source) {
++            if (!source) return av_bsf_send_packet(filter_, nullptr);
++            if (!decoder_.ready() && !decoder_.open()) return AVERROR(EIO);
++            if (!source->data || source->size <= 0 || source->size > 16 * 1024 * 1024) {
++                return AVERROR_INVALIDDATA;
++            }
++            int result = av_packet_ref(packet_, source);
++            if (result < 0) return result;
++            result = av_bsf_send_packet(filter_, packet_);
++            av_packet_unref(packet_);
++            return result;
++        }
++
++        int receive(AVFrame* frame) {
++            av_frame_unref(frame);
++            openh264::Picture image;
++            openh264::CiscoDecoder::Result status;
++            const int result = av_bsf_receive_packet(filter_, packet_);
++            if (result == AVERROR_EOF) {
++                status = decoder_.flush(image);
++            } else if (result < 0) {
++                return result;
++            } else {
++                const auto pts = packet_->pts == AV_NOPTS_VALUE ? packet_->dts : packet_->pts;
++                status = decoder_.decode(image, packet_->data, packet_->size, pts);
++                av_packet_unref(packet_);
++            }
++            if (status == openh264::CiscoDecoder::Result::pending) {
++                return result == AVERROR_EOF ? AVERROR_EOF : AVERROR(EAGAIN);
++            }
++            if (status != openh264::CiscoDecoder::Result::frame) return AVERROR_INVALIDDATA;
++            frame->format = AV_PIX_FMT_YUV420P;
++            frame->width = image.width;
++            frame->height = image.height;
++            frame->pts = image.pts;
++            const int allocated = av_frame_get_buffer(frame, 32);
++            if (allocated < 0) return allocated;
++            const uint8_t* planes[4] = {image.planes[0], image.planes[1], image.planes[2], nullptr};
++            const int strides[4] = {image.stride_y, image.stride_uv, image.stride_uv, 0};
++            av_image_copy(frame->data, frame->linesize, planes, strides,
++                          AV_PIX_FMT_YUV420P, image.width, image.height);
++            return 0;
++        }
++
++        void reset() {
++            av_bsf_flush(filter_);
++            decoder_.close();
++        }
++    };
++#endif
++
+     VideoStreamingDecoderState::VideoStreamingDecoderState(AVCodecContext* codec_context, const AVCodecParameters* codec_parameters, const AVRational pkt_timebase):
+     codec_context_(codec_context), timebase_(pkt_timebase) {
+         parameters_ = avcodec_parameters_alloc();
+-        avcodec_parameters_copy(parameters_, codec_parameters);
++        if (parameters_ && avcodec_parameters_copy(parameters_, codec_parameters) < 0) {
++            avcodec_parameters_free(&parameters_);
++        }
+     }
+
+     VideoStreamingDecoderState::~VideoStreamingDecoderState() {
+@@ -76,31 +162,51 @@ namespace wrtc::interfaces::mtproto {
+     }
+
+     std::unique_ptr<VideoStreamingDecoderState> VideoStreamingDecoderState::create(const AVCodecParameters* codec_parameters, AVRational pkt_timebase) {
++        if (!codec_parameters || codec_parameters->codec_type != AVMEDIA_TYPE_VIDEO ||
++            codec_parameters->extradata_size < 0 || (codec_parameters->extradata_size && !codec_parameters->extradata) ||
++            codec_parameters->width < 0 || codec_parameters->width > 4096 ||
++            codec_parameters->height < 0 || codec_parameters->height > 4096 ||
++            pkt_timebase.den <= 0 || pkt_timebase.num <= 0 ||
++            codec_parameters->codec_id == AV_CODEC_ID_HEVC) {
++            return nullptr;
++        }
++        if (codec_parameters->codec_id == AV_CODEC_ID_H264) {
++#ifndef IS_ANDROID
++            auto stream = std::make_unique<CiscoStream>();
++            if (!stream->open(codec_parameters, pkt_timebase)) return nullptr;
++            auto result = std::make_unique<VideoStreamingDecoderState>(nullptr, codec_parameters, pkt_timebase);
++            if (!result->parameters_) return nullptr;
++            result->h264_ = std::move(stream);
++            return result;
++#else
++            return nullptr;
++#endif
++        }
+         const AVCodec* codec = avcodec_find_decoder(codec_parameters->codec_id);
+-        if (!codec) {
++        if (!codec || codec->type != AVMEDIA_TYPE_VIDEO) {
+             return nullptr;
+         }
+         AVCodecContext* codec_context = avcodec_alloc_context3(codec);
++        if (!codec_context) return nullptr;
+         int ret = avcodec_parameters_to_context(codec_context, codec_parameters);
+         if (ret < 0) {
+             avcodec_free_context(&codec_context);
+             return nullptr;
+         }
+         codec_context->pkt_timebase = pkt_timebase;
++        codec_context->max_pixels = 4096 * 4096;
+         ret = avcodec_open2(codec_context, codec, nullptr);
+         if (ret < 0) {
+             avcodec_free_context(&codec_context);
+             return nullptr;
+         }
+-        return std::make_unique<VideoStreamingDecoderState>(
+-            codec_context,
+-            codec_parameters,
+-            pkt_timebase
+-        );
++        auto result = std::make_unique<VideoStreamingDecoderState>(codec_context, codec_parameters, pkt_timebase);
++        if (!result->parameters_) return nullptr;
++        return result;
+     }
+
+     bool VideoStreamingDecoderState::supports_decoding(const AVCodecParameters* codec_parameters, const AVRational pkt_timebase) const {
+-        if (!are_codec_parameters_equal(*parameters_, *codec_parameters)) {
++        if (!parameters_ || !codec_parameters || !are_codec_parameters_equal(*parameters_, *codec_parameters)) {
+             return false;
+         }
+         if (timebase_.num != pkt_timebase.num) {
+@@ -113,6 +219,9 @@ namespace wrtc::interfaces::mtproto {
+     }
+
+     int VideoStreamingDecoderState::send_frame(const media::DecodableFrame* frame) const {
++#ifndef IS_ANDROID
++        if (h264_) return h264_->send(frame ? frame->get_packet()->get_packet() : nullptr);
++#endif
+         if (frame) {
+             return avcodec_send_packet(codec_context_, frame->get_packet()->get_packet());
+         }
+@@ -120,10 +229,16 @@ namespace wrtc::interfaces::mtproto {
+     }
+
+     int VideoStreamingDecoderState::receive_frame(const media::VideoStreamingAVFrame* frame) const {
++#ifndef IS_ANDROID
++        if (h264_) return h264_->receive(frame->get_frame());
++#endif
+         return avcodec_receive_frame(codec_context_, frame->get_frame());
+     }
+
+     void VideoStreamingDecoderState::reset() const {
++#ifndef IS_ANDROID
++        if (h264_) return h264_->reset();
++#endif
+         avcodec_flush_buffers(codec_context_);
+     }
+ } // wrtc::interfaces::mtproto
+diff --git a/wrtc/src/interfaces/mtproto/video_streaming_part_internal.cpp b/wrtc/src/interfaces/mtproto/video_streaming_part_internal.cpp
+--- a/wrtc/src/interfaces/mtproto/video_streaming_part_internal.cpp
++++ b/wrtc/src/interfaces/mtproto/video_streaming_part_internal.cpp
+@@ -18,6 +18,7 @@ namespace wrtc::interfaces::mtproto {
+         const std::string& container
+     ): endpoint_id_(std::move(endpoint_id)), rotation_(rotation) {
+         frame_ = std::make_unique<media::VideoStreamingAVFrame>();
++        if (!frame_->get_frame()) return;
+         av_io_context_ = std::make_unique<AVIOContextImpl>(std::move(file_data));
+         const AVInputFormat* input_format = av_find_input_format(container.c_str());
+         if (!input_format) {
+@@ -64,7 +65,10 @@ namespace wrtc::interfaces::mtproto {
+
+         if (video_codec_parameters) {
+             codec_parameters_ = avcodec_parameters_alloc();
+-            avcodec_parameters_copy(codec_parameters_, video_codec_parameters);
++            if (!codec_parameters_ || avcodec_parameters_copy(codec_parameters_, video_codec_parameters) < 0) {
++                avcodec_parameters_free(&codec_parameters_);
++                return;
++            }
+             stream_ = video_stream;
+         }
+     }
+@@ -87,7 +91,7 @@ namespace wrtc::interfaces::mtproto {
+             return std::nullopt;
+         }
+         auto packet = std::make_unique<media::MediaDataPacket>();
+-        if (av_read_frame(input_format_context_, packet->get_packet()) < 0) {
++        if (!packet->get_packet() || av_read_frame(input_format_context_, packet->get_packet()) < 0) {
+             return std::nullopt;
+         }
+         return std::move(packet);
+@@ -97,11 +101,8 @@ namespace wrtc::interfaces::mtproto {
+         while (true) {
+             if (auto packet = read_packet(); packet.has_value()) {
+                 if (packet.value()->get_packet()->stream_index == stream_->index) {
+-                    return std::make_unique<media::DecodableFrame>(
+-                        std::move(packet.value()),
+-                        packet.value()->get_packet()->pts,
+-                        packet.value()->get_packet()->dts
+-                    );
++                    const auto* raw = packet.value()->get_packet();
++                    return std::make_unique<media::DecodableFrame>(std::move(packet.value()), raw->pts, raw->dts);
+                 }
+             } else {
+                 return nullptr;
+@@ -120,6 +121,12 @@ namespace wrtc::interfaces::mtproto {
+             return media::VideoStreamingPartFrame(endpoint_id_, video_frame, frame_->pts(stream_, first_frame_pts_), frame_index_);
+         }
+ #endif
++        const auto* decoded = frame_->get_frame();
++        if ((decoded->format != AV_PIX_FMT_YUV420P && decoded->format != AV_PIX_FMT_YUVJ420P) ||
++            decoded->width <= 0 || decoded->height <= 0 || decoded->width > 4096 || decoded->height > 4096 ||
++            !decoded->data[0] || !decoded->data[1] || !decoded->data[2] ||
++            decoded->linesize[0] < decoded->width || decoded->linesize[1] < (decoded->width + 1) / 2 ||
++            decoded->linesize[2] < (decoded->width + 1) / 2) return std::nullopt;
+         const webrtc::scoped_refptr<webrtc::I420Buffer> i420_buffer = webrtc::I420Buffer::Copy(
+             frame_->get_frame()->width,
+             frame_->get_frame()->height,
+@@ -167,11 +174,13 @@ namespace wrtc::interfaces::mtproto {
+                         }
+                     } else if (receive_status != AVERROR(EAGAIN)) {
+                         RTC_LOG(LS_ERROR) << "avcodec_receive_frame failed with result: " << receive_status;
++                        shared_state->reset();
+                         did_read_to_end_ = true;
+                         break;
+                     }
+                 } else {
+                     RTC_LOG(LS_ERROR) << "avcodec_send_packet failed with result: " << send_status;
++                    shared_state->reset();
+                     did_read_to_end_ = true;
+                     return {};
+                 }
+diff --git a/wrtc/src/interfaces/response_payload.cpp b/wrtc/src/interfaces/response_payload.cpp
+--- a/wrtc/src/interfaces/response_payload.cpp
++++ b/wrtc/src/interfaces/response_payload.cpp
+@@ -74,9 +74,10 @@ namespace wrtc::interfaces {
+                 media.audio_payload_types = parse_payload_types(audio);
+                 media.audio_rtp_extensions = parse_rtp_extensions(audio);
+             }
+-            auto video = data["video"];
+-            media.video_payload_types = parse_payload_types(video);
+-            media.video_rtp_extensions = parse_rtp_extensions(video);
++            if (const auto& video = data["video"]; video.is_object()) {
++                media.video_payload_types = parse_payload_types(video);
++                media.video_rtp_extensions = parse_rtp_extensions(video);
++            }
+         } catch (utils::json::exception& e) {
+             RTC_LOG(LS_ERROR) << "Invalid JSON: " << e.what();
+             throw TransportParseException("Invalid JSON: " + std::string(e.what()));
+@@ -85,6 +86,7 @@ namespace wrtc::interfaces {
+
+     std::vector<webrtc::RtpExtension> ResponsePayload::parse_rtp_extensions(const utils::json& data) {
+         std::vector<webrtc::RtpExtension> result;
++        if (!data.contains("rtp-hdrexts")) return result;
+         for (const auto& extension : data["rtp-hdrexts"]) {
+             webrtc::RtpExtension rtp_extension;
+             rtp_extension.id = webrtc::RtpHeaderExtensionId(extension["id"].get<int>());
+@@ -96,6 +98,7 @@ namespace wrtc::interfaces {
+
+     std::vector<models::PayloadType> ResponsePayload::parse_payload_types(const utils::json& data) {
+         std::vector<models::PayloadType> result;
++        if (!data.contains("payload-types")) return result;
+         for (const auto& payload : data["payload-types"]) {
+             models::PayloadType payload_type;
+             payload_type.id = payload["id"];
+diff --git a/wrtc/src/video_factory/software/cisco/cisco_module.cpp b/wrtc/src/video_factory/software/cisco/cisco_module.cpp
+new file mode 100644
+--- /dev/null
++++ b/wrtc/src/video_factory/software/cisco/cisco_module.cpp
+@@ -0,0 +1,154 @@
++#ifndef IS_ANDROID
++#include <wrtc/video_factory/software/openh264/cisco_module.hpp>
++
++#include <mutex>
++#include <wels/codec_api.h>
++#include <wels/codec_ver.h>
++
++static_assert(OPENH264_MAJOR == 2 && OPENH264_MINOR == 7 && OPENH264_REVISION == 0,
++              "Expected the headers for the verified Cisco 2.7.0 binary");
++
++namespace openh264 {
++    namespace {
++        struct Functions {
++            // WelsCreateDecoder returns long, which is not int on LP64.
++            decltype(&WelsCreateSVCEncoder) create_encoder;
++            decltype(&WelsDestroySVCEncoder) destroy_encoder;
++            decltype(&WelsCreateDecoder) create_decoder;
++            decltype(&WelsDestroyDecoder) destroy_decoder;
++        };
++
++        std::once_flag binding;
++        Functions functions{};
++
++        // Freeze either a complete table or an empty table on first use.
++        // No decoder can be destroyed by a different version of the module.
++        const Functions& module() {
++            std::call_once(binding, [] {});
++            return functions;
++        }
++
++        CiscoDecoder::Result picture(Picture& output, const DECODING_STATE status, const SBufferInfo& info) {
++            using Result = CiscoDecoder::Result;
++            if (status != dsErrorFree && status != dsFramePending) {
++                return Result::error;
++            }
++            if (!info.iBufferStatus) {
++                return Result::pending;
++            }
++            const auto& image = info.UsrData.sSystemBuffer;
++            if (info.iBufferStatus != 1 || image.iFormat != videoFormatI420 ||
++                image.iWidth <= 0 || image.iHeight <= 0 || image.iWidth > 4096 || image.iHeight > 4096 ||
++                image.iStride[0] < image.iWidth || image.iStride[1] < (image.iWidth + 1) / 2 ||
++                image.iStride[0] > 16384 || image.iStride[1] > 16384 ||
++                !output.planes[0] || !output.planes[1] || !output.planes[2]) {
++                return Result::error;
++            }
++            output.width = image.iWidth;
++            output.height = image.iHeight;
++            output.stride_y = image.iStride[0];
++            output.stride_uv = image.iStride[1];
++            output.pts = static_cast<int64_t>(info.uiOutYuvTimeStamp);
++            return Result::frame;
++        }
++    }
++
++    bool bind_module(void* create_encoder, void* destroy_encoder,
++                     void* create_decoder, void* destroy_decoder) {
++        void* const symbols[] = {create_encoder, destroy_encoder, create_decoder, destroy_decoder};
++        for (size_t i = 0; i < 4; ++i) {
++            if (!symbols[i]) return false;
++            for (size_t j = 0; j < i; ++j) {
++                if (symbols[i] == symbols[j]) return false;
++            }
++        }
++        bool installed = false;
++        std::call_once(binding, [&] {
++            functions = {
++                reinterpret_cast<decltype(functions.create_encoder)>(create_encoder),
++                reinterpret_cast<decltype(functions.destroy_encoder)>(destroy_encoder),
++                reinterpret_cast<decltype(functions.create_decoder)>(create_decoder),
++                reinterpret_cast<decltype(functions.destroy_decoder)>(destroy_decoder)
++            };
++            installed = true;
++        });
++        return installed;
++    }
++
++    bool module_available() {
++        return module().create_decoder != nullptr;
++    }
++
++    ISVCEncoder* create_encoder() {
++        const auto& api = module();
++        ISVCEncoder* encoder = nullptr;
++        if (!api.create_encoder || api.create_encoder(&encoder) != 0) {
++            if (encoder) api.destroy_encoder(encoder);
++            return nullptr;
++        }
++        return encoder;
++    }
++
++    void destroy_encoder(ISVCEncoder* encoder) {
++        if (encoder) module().destroy_encoder(encoder);
++    }
++
++    CiscoDecoder::~CiscoDecoder() {
++        close();
++    }
++
++    void CiscoDecoder::close() {
++        if (decoder_) {
++            decoder_->Uninitialize();
++            module().destroy_decoder(decoder_);
++            decoder_ = nullptr;
++        }
++    }
++
++    bool CiscoDecoder::open() {
++        close();
++        const auto& api = module();
++        ISVCDecoder* decoder = nullptr;
++        if (!api.create_decoder || api.create_decoder(&decoder) != 0 || !decoder) {
++            if (decoder) api.destroy_decoder(decoder);
++            return false;
++        }
++        int quiet = WELS_LOG_QUIET;
++        decoder->SetOption(DECODER_OPTION_TRACE_LEVEL, &quiet);
++        SDecodingParam settings{};
++        settings.uiTargetDqLayer = 0xff;
++        settings.eEcActiveIdc = ERROR_CON_DISABLE;
++        settings.sVideoProperty.size = sizeof(settings.sVideoProperty);
++        settings.sVideoProperty.eVideoBsType = VIDEO_BITSTREAM_AVC;
++        if (decoder->Initialize(&settings) != 0) {
++            api.destroy_decoder(decoder);
++            return false;
++        }
++        decoder_ = decoder;
++        return true;
++    }
++
++    CiscoDecoder::Result CiscoDecoder::decode(Picture& output, const uint8_t* data,
++                                             size_t size, int64_t pts) {
++        output = {};
++        if (!decoder_ || !data || !size || size > 16u * 1024 * 1024) return Result::error;
++        SBufferInfo info{};
++        info.uiInBsTimeStamp = static_cast<unsigned long long>(pts);
++        const auto status = decoder_->DecodeFrameNoDelay(data, static_cast<int>(size), output.planes, &info);
++        return picture(output, status, info);
++    }
++
++    CiscoDecoder::Result CiscoDecoder::flush(Picture& output) {
++        output = {};
++        if (!decoder_) return Result::error;
++        int remaining = 0;
++        if (decoder_->GetOption(DECODER_OPTION_NUM_OF_FRAMES_REMAINING_IN_BUFFER, &remaining) != 0) {
++            return Result::error;
++        }
++        if (remaining <= 0) return Result::pending;
++        SBufferInfo info{};
++        const auto status = decoder_->FlushFrame(output.planes, &info);
++        return picture(output, status, info);
++    }
++}
++#endif
+diff --git a/wrtc/src/video_factory/software/cisco/h264_color_space.cpp b/wrtc/src/video_factory/software/cisco/h264_color_space.cpp
+deleted file mode 100644
+--- a/wrtc/src/video_factory/software/cisco/h264_color_space.cpp
++++ /dev/null
+@@ -1,166 +0,0 @@
+-//
+-// Created by Lauren on 06/11/24.
+-//
+-
+-#ifndef IS_ANDROID
+-#include <wrtc/video_factory/software/openh264/h264_color_space.hpp>
+-
+-namespace openh264 {
+-    webrtc::ColorSpace extract_h264_color_space(const AVCodecContext* codec) {
+-        auto primaries = webrtc::ColorSpace::PrimaryID::kUnspecified;
+-        switch (codec->color_primaries) {
+-        case AVCOL_PRI_BT709:
+-            primaries = webrtc::ColorSpace::PrimaryID::kBT709;
+-            break;
+-        case AVCOL_PRI_BT470M:
+-            primaries = webrtc::ColorSpace::PrimaryID::kBT470M;
+-            break;
+-        case AVCOL_PRI_BT470BG:
+-            primaries = webrtc::ColorSpace::PrimaryID::kBT470BG;
+-            break;
+-        case AVCOL_PRI_SMPTE170M:
+-            primaries = webrtc::ColorSpace::PrimaryID::kSMPTE170M;
+-            break;
+-        case AVCOL_PRI_SMPTE240M:
+-            primaries = webrtc::ColorSpace::PrimaryID::kSMPTE240M;
+-            break;
+-        case AVCOL_PRI_FILM:
+-            primaries = webrtc::ColorSpace::PrimaryID::kFILM;
+-            break;
+-        case AVCOL_PRI_BT2020:
+-            primaries = webrtc::ColorSpace::PrimaryID::kBT2020;
+-            break;
+-        case AVCOL_PRI_SMPTE428:
+-            primaries = webrtc::ColorSpace::PrimaryID::kSMPTEST428;
+-            break;
+-        case AVCOL_PRI_SMPTE431:
+-            primaries = webrtc::ColorSpace::PrimaryID::kSMPTEST431;
+-            break;
+-        case AVCOL_PRI_SMPTE432:
+-            primaries = webrtc::ColorSpace::PrimaryID::kSMPTEST432;
+-            break;
+-        case AVCOL_PRI_JEDEC_P22:
+-            primaries = webrtc::ColorSpace::PrimaryID::kJEDECP22;
+-            break;
+-        case AVCOL_PRI_RESERVED0:
+-        case AVCOL_PRI_UNSPECIFIED:
+-        case AVCOL_PRI_RESERVED:
+-        default:
+-            break;
+-        }
+-
+-        auto transfer = webrtc::ColorSpace::TransferID::kUnspecified;
+-        switch (codec->color_trc) {
+-        case AVCOL_TRC_BT709:
+-            transfer = webrtc::ColorSpace::TransferID::kBT709;
+-            break;
+-        case AVCOL_TRC_GAMMA22:
+-            transfer = webrtc::ColorSpace::TransferID::kGAMMA22;
+-            break;
+-        case AVCOL_TRC_GAMMA28:
+-            transfer = webrtc::ColorSpace::TransferID::kGAMMA28;
+-            break;
+-        case AVCOL_TRC_SMPTE170M:
+-            transfer = webrtc::ColorSpace::TransferID::kSMPTE170M;
+-            break;
+-        case AVCOL_TRC_SMPTE240M:
+-            transfer = webrtc::ColorSpace::TransferID::kSMPTE240M;
+-            break;
+-        case AVCOL_TRC_LINEAR:
+-            transfer = webrtc::ColorSpace::TransferID::kLINEAR;
+-            break;
+-        case AVCOL_TRC_LOG:
+-            transfer = webrtc::ColorSpace::TransferID::kLOG;
+-            break;
+-        case AVCOL_TRC_LOG_SQRT:
+-            transfer = webrtc::ColorSpace::TransferID::kLOG_SQRT;
+-            break;
+-        case AVCOL_TRC_IEC61966_2_4:
+-            transfer = webrtc::ColorSpace::TransferID::kIEC61966_2_4;
+-            break;
+-        case AVCOL_TRC_BT1361_ECG:
+-            transfer = webrtc::ColorSpace::TransferID::kBT1361_ECG;
+-            break;
+-        case AVCOL_TRC_IEC61966_2_1:
+-            transfer = webrtc::ColorSpace::TransferID::kIEC61966_2_1;
+-            break;
+-        case AVCOL_TRC_BT2020_10:
+-            transfer = webrtc::ColorSpace::TransferID::kBT2020_10;
+-            break;
+-        case AVCOL_TRC_BT2020_12:
+-            transfer = webrtc::ColorSpace::TransferID::kBT2020_12;
+-            break;
+-        case AVCOL_TRC_SMPTE2084:
+-            transfer = webrtc::ColorSpace::TransferID::kSMPTEST2084;
+-            break;
+-        case AVCOL_TRC_SMPTE428:
+-            transfer = webrtc::ColorSpace::TransferID::kSMPTEST428;
+-            break;
+-        case AVCOL_TRC_ARIB_STD_B67:
+-            transfer = webrtc::ColorSpace::TransferID::kARIB_STD_B67;
+-            break;
+-        case AVCOL_TRC_RESERVED0:
+-        case AVCOL_TRC_UNSPECIFIED:
+-        case AVCOL_TRC_RESERVED:
+-        default:
+-            break;
+-        }
+-
+-        auto matrix = webrtc::ColorSpace::MatrixID::kUnspecified;
+-        switch (codec->colorspace) {
+-        case AVCOL_SPC_RGB:
+-            matrix = webrtc::ColorSpace::MatrixID::kRGB;
+-            break;
+-        case AVCOL_SPC_BT709:
+-            matrix = webrtc::ColorSpace::MatrixID::kBT709;
+-            break;
+-        case AVCOL_SPC_FCC:
+-            matrix = webrtc::ColorSpace::MatrixID::kFCC;
+-            break;
+-        case AVCOL_SPC_BT470BG:
+-            matrix = webrtc::ColorSpace::MatrixID::kBT470BG;
+-            break;
+-        case AVCOL_SPC_SMPTE170M:
+-            matrix = webrtc::ColorSpace::MatrixID::kSMPTE170M;
+-            break;
+-        case AVCOL_SPC_SMPTE240M:
+-            matrix = webrtc::ColorSpace::MatrixID::kSMPTE240M;
+-            break;
+-        case AVCOL_SPC_YCGCO:
+-            matrix = webrtc::ColorSpace::MatrixID::kYCOCG;
+-            break;
+-        case AVCOL_SPC_BT2020_NCL:
+-            matrix = webrtc::ColorSpace::MatrixID::kBT2020_NCL;
+-            break;
+-        case AVCOL_SPC_BT2020_CL:
+-            matrix = webrtc::ColorSpace::MatrixID::kBT2020_CL;
+-            break;
+-        case AVCOL_SPC_SMPTE2085:
+-            matrix = webrtc::ColorSpace::MatrixID::kSMPTE2085;
+-            break;
+-        case AVCOL_SPC_CHROMA_DERIVED_NCL:
+-        case AVCOL_SPC_CHROMA_DERIVED_CL:
+-        case AVCOL_SPC_ICTCP:
+-        case AVCOL_SPC_UNSPECIFIED:
+-        case AVCOL_SPC_RESERVED:
+-        default:
+-            break;
+-        }
+-
+-        auto range = webrtc::ColorSpace::RangeID::kInvalid;
+-        switch (codec->color_range) {
+-        case AVCOL_RANGE_MPEG:
+-            range = webrtc::ColorSpace::RangeID::kLimited;
+-            break;
+-        case AVCOL_RANGE_JPEG:
+-            range = webrtc::ColorSpace::RangeID::kFull;
+-            break;
+-        case AVCOL_RANGE_UNSPECIFIED:
+-        default:
+-            break;
+-        }
+-        return {primaries, transfer, matrix, range};
+-    }
+-} // openh264
+-
+-#endif
+diff --git a/wrtc/src/video_factory/software/cisco/h264_decoder.cpp b/wrtc/src/video_factory/software/cisco/h264_decoder.cpp
+--- a/wrtc/src/video_factory/software/cisco/h264_decoder.cpp
++++ b/wrtc/src/video_factory/software/cisco/h264_decoder.cpp
+@@ -3,34 +3,13 @@
+ //
+
+ #ifndef IS_ANDROID
+-// ReSharper disable CppDFAUnusedValue
+-#include <common_video/include/video_frame_buffer.h>
++#include <api/video/i420_buffer.h>
+ #include <modules/video_coding/include/video_error_codes.h>
+-#include <rtc_base/logging.h>
+ #include <system_wrappers/include/metrics.h>
+-#include <wrtc/video_factory/software/openh264/h264_color_space.hpp>
+ #include <wrtc/video_factory/software/openh264/h264_decoder.hpp>
+
+-extern "C" {
+-#include <libavutil/imgutils.h>
+-}
+-
+-// Currently updated with the latest commit from:
+-// https://webrtc.googlesource.com/src/+/8037fc6ffa131805248c2a63c3edec69155b05cf
+-
+-constexpr std::array kPixelFormatsSupported = {
+-    AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV444P,
+-    AV_PIX_FMT_YUVJ420P, AV_PIX_FMT_YUVJ422P, AV_PIX_FMT_YUVJ444P,
+-    AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUV422P10LE, AV_PIX_FMT_YUV444P10LE
+-};
+-
+-constexpr size_t kYPlaneIndex = 0;
+-constexpr size_t kUPlaneIndex = 1;
+-constexpr size_t kVPlaneIndex = 2;
+-
+ namespace openh264 {
+-    H264Decoder::H264Decoder(): ffmpeg_buffer_pool_(true),
+-                                decoded_image_callback_(nullptr),
++    H264Decoder::H264Decoder(): decoded_image_callback_(nullptr),
+                                 has_reported_init_(false),
+                                 has_reported_error_(false) {}
+
+@@ -40,53 +19,11 @@ namespace openh264 {
+
+     bool H264Decoder::Configure(const Settings& settings) {
+         report_init();
+-        if (settings.codec_type() != webrtc::kVideoCodecH264) {
+-            report_error();
+-            return false;
+-        }
+-        if (const int32_t ret = Release(); ret != WEBRTC_VIDEO_CODEC_OK) {
+-            report_error();
+-            return false;
+-        }
+-        RTC_DCHECK(!av_context_);
+-        av_context_.reset(avcodec_alloc_context3(nullptr));
+-        av_context_->codec_type = AVMEDIA_TYPE_VIDEO;
+-        av_context_->codec_id = AV_CODEC_ID_H264;
+-        if (const webrtc::RenderResolution& resolution = settings.max_render_resolution(); resolution.Valid()) {
+-            av_context_->coded_width = resolution.Width();
+-            av_context_->coded_height = resolution.Height();
+-        }
+-        av_context_->extradata = nullptr;
+-        av_context_->extradata_size = 0;
+-
+-        av_context_->thread_count = 1;
+-        av_context_->thread_type = FF_THREAD_SLICE;
+-
+-        av_context_->get_buffer2 = av_get_buffer2;
+-
+-        av_context_->opaque = this;
+-
+-        const AVCodec* codec = avcodec_find_decoder(av_context_->codec_id);
+-        if (!codec) {
+-            RTC_LOG(LS_ERROR) << "FFmpeg H.264 decoder not found.";
+-            Release();
+-            report_error();
+-            return false;
+-        }
+-        if (const int res = avcodec_open2(av_context_.get(), codec, nullptr); res < 0) {
+-            RTC_LOG(LS_ERROR) << "avcodec_open2 error: " << res;
+-            Release();
++        Release();
++        if (settings.codec_type() != webrtc::kVideoCodecH264 || !decoder_.open()) {
+             report_error();
+             return false;
+         }
+-
+-        av_frame_.reset(av_frame_alloc());
+-
+-        if (const std::optional<int> buffer_pool_size = settings.buffer_pool_size()) {
+-            if (!ffmpeg_buffer_pool_.Resize(*buffer_pool_size)) {
+-                return false;
+-            }
+-        }
+         return true;
+     }
+
+@@ -96,8 +33,7 @@ namespace openh264 {
+     }
+
+     int32_t H264Decoder::Release() {
+-        av_context_.reset();
+-        av_frame_.reset();
++        decoder_.close();
+         return WEBRTC_VIDEO_CODEC_OK;
+     }
+
+@@ -115,375 +51,27 @@ namespace openh264 {
+         has_reported_error_ = true;
+     }
+
+-    int H264Decoder::av_get_buffer2(AVCodecContext* context, AVFrame* av_frame, int flags) {
+-        auto* decoder = static_cast<H264Decoder*>(context->opaque);
+-        RTC_DCHECK(decoder);
+-        RTC_DCHECK(context->codec->capabilities | AV_CODEC_CAP_DR1);
+-
+-        const auto pixel_format_supported = std::ranges::find_if(kPixelFormatsSupported, [context](const AVPixelFormat format) {
+-            return context->pix_fmt == format;
+-        });
+-
+-        if (pixel_format_supported == kPixelFormatsSupported.end()) {
+-            RTC_LOG(LS_ERROR) << "Unsupported pixel format: " << context->pix_fmt;
+-            decoder->report_error();
+-            return -1;
+-        }
+-
+-        int width = av_frame->width;
+-        int height = av_frame->height;
+-
+-        RTC_CHECK_EQ(context->lowres, 0);
+-
+-        avcodec_align_dimensions(context, &width, &height);
+-
+-        RTC_CHECK_GE(width, 0);
+-        RTC_CHECK_GE(height, 0);
+-        if (const int ret = av_image_check_size(static_cast<unsigned int>(width), static_cast<unsigned int>(height), 0, nullptr); ret < 0) {
+-            RTC_LOG(LS_ERROR) << "Invalid picture size " << width << "x" << height;
+-            decoder->report_error();
+-            return ret;
+-        }
+-
+-        webrtc::scoped_refptr<webrtc::PlanarYuvBuffer> frame_buffer;
+-        webrtc::scoped_refptr<webrtc::I444Buffer> i444_buffer;
+-        webrtc::scoped_refptr<webrtc::I420Buffer> i420_buffer;
+-        webrtc::scoped_refptr<webrtc::I422Buffer> i422_buffer;
+-        webrtc::scoped_refptr<webrtc::I010Buffer> i010_buffer;
+-        webrtc::scoped_refptr<webrtc::I210Buffer> i210_buffer;
+-        webrtc::scoped_refptr<webrtc::I410Buffer> i410_buffer;
+-        int bytes_per_pixel = 1;
+-        switch (context->pix_fmt) {
+-        case AV_PIX_FMT_YUV420P:
+-        case AV_PIX_FMT_YUVJ420P:
+-            i420_buffer = decoder->ffmpeg_buffer_pool_.CreateI420Buffer(width, height);
+-            av_frame->data[kYPlaneIndex] = i420_buffer->MutableDataY();
+-            av_frame->linesize[kYPlaneIndex] = i420_buffer->StrideY();
+-            av_frame->data[kUPlaneIndex] = i420_buffer->MutableDataU();
+-            av_frame->linesize[kUPlaneIndex] = i420_buffer->StrideU();
+-            av_frame->data[kVPlaneIndex] = i420_buffer->MutableDataV();
+-            av_frame->linesize[kVPlaneIndex] = i420_buffer->StrideV();
+-            RTC_DCHECK_EQ(av_frame->extended_data, av_frame->data);
+-            frame_buffer = i420_buffer;
+-            break;
+-        case AV_PIX_FMT_YUV444P:
+-        case AV_PIX_FMT_YUVJ444P:
+-            i444_buffer = decoder->ffmpeg_buffer_pool_.CreateI444Buffer(width, height);
+-            av_frame->data[kYPlaneIndex] = i444_buffer->MutableDataY();
+-            av_frame->linesize[kYPlaneIndex] = i444_buffer->StrideY();
+-            av_frame->data[kUPlaneIndex] = i444_buffer->MutableDataU();
+-            av_frame->linesize[kUPlaneIndex] = i444_buffer->StrideU();
+-            av_frame->data[kVPlaneIndex] = i444_buffer->MutableDataV();
+-            av_frame->linesize[kVPlaneIndex] = i444_buffer->StrideV();
+-            frame_buffer = i444_buffer;
+-            break;
+-        case AV_PIX_FMT_YUV422P:
+-        case AV_PIX_FMT_YUVJ422P:
+-            i422_buffer = decoder->ffmpeg_buffer_pool_.CreateI422Buffer(width, height);
+-            av_frame->data[kYPlaneIndex] = i422_buffer->MutableDataY();
+-            av_frame->linesize[kYPlaneIndex] = i422_buffer->StrideY();
+-            av_frame->data[kUPlaneIndex] = i422_buffer->MutableDataU();
+-            av_frame->linesize[kUPlaneIndex] = i422_buffer->StrideU();
+-            av_frame->data[kVPlaneIndex] = i422_buffer->MutableDataV();
+-            av_frame->linesize[kVPlaneIndex] = i422_buffer->StrideV();
+-            frame_buffer = i422_buffer;
+-            break;
+-        case AV_PIX_FMT_YUV420P10LE:
+-            i010_buffer = decoder->ffmpeg_buffer_pool_.CreateI010Buffer(width, height);
+-            av_frame->data[kYPlaneIndex] = reinterpret_cast<bytes::byte*>(i010_buffer->MutableDataY());
+-            av_frame->linesize[kYPlaneIndex] = i010_buffer->StrideY() * 2;
+-            av_frame->data[kUPlaneIndex] = reinterpret_cast<bytes::byte*>(i010_buffer->MutableDataU());
+-            av_frame->linesize[kUPlaneIndex] = i010_buffer->StrideU() * 2;
+-            av_frame->data[kVPlaneIndex] = reinterpret_cast<bytes::byte*>(i010_buffer->MutableDataV());
+-            av_frame->linesize[kVPlaneIndex] = i010_buffer->StrideV() * 2;
+-            frame_buffer = i010_buffer;
+-            bytes_per_pixel = 2;
+-            break;
+-        case AV_PIX_FMT_YUV422P10LE:
+-            i210_buffer = decoder->ffmpeg_buffer_pool_.CreateI210Buffer(width, height);
+-            av_frame->data[kYPlaneIndex] = reinterpret_cast<bytes::byte*>(i210_buffer->MutableDataY());
+-            av_frame->linesize[kYPlaneIndex] = i210_buffer->StrideY() * 2;
+-            av_frame->data[kUPlaneIndex] = reinterpret_cast<bytes::byte*>(i210_buffer->MutableDataU());
+-            av_frame->linesize[kUPlaneIndex] = i210_buffer->StrideU() * 2;
+-            av_frame->data[kVPlaneIndex] = reinterpret_cast<bytes::byte*>(i210_buffer->MutableDataV());
+-            av_frame->linesize[kVPlaneIndex] = i210_buffer->StrideV() * 2;
+-            frame_buffer = i210_buffer;
+-            bytes_per_pixel = 2;
+-            break;
+-        case AV_PIX_FMT_YUV444P10LE:
+-            i410_buffer = decoder->ffmpeg_buffer_pool_.CreateI410Buffer(width, height);
+-            av_frame->data[kYPlaneIndex] = reinterpret_cast<bytes::byte*>(i410_buffer->MutableDataY());
+-            av_frame->linesize[kYPlaneIndex] = i410_buffer->StrideY() * 2;
+-            av_frame->data[kUPlaneIndex] = reinterpret_cast<bytes::byte*>(i410_buffer->MutableDataU());
+-            av_frame->linesize[kUPlaneIndex] = i410_buffer->StrideU() * 2;
+-            av_frame->data[kVPlaneIndex] = reinterpret_cast<bytes::byte*>(i410_buffer->MutableDataV());
+-            av_frame->linesize[kVPlaneIndex] = i410_buffer->StrideV() * 2;
+-            frame_buffer = i410_buffer;
+-            bytes_per_pixel = 2;
+-            break;
+-        default:
+-            RTC_LOG(LS_ERROR) << "Unsupported buffer type " << context->pix_fmt
+-                              << ". Check supported supported pixel formats!";
+-            decoder->report_error();
+-            return -1;
+-        }
+-
+-        const int y_size = width * height * bytes_per_pixel;
+-        const int uv_size = frame_buffer->ChromaWidth() * frame_buffer->ChromaHeight() * bytes_per_pixel;
+-        RTC_DCHECK_EQ(av_frame->data[kUPlaneIndex], av_frame->data[kYPlaneIndex] + y_size);
+-        RTC_DCHECK_EQ(av_frame->data[kVPlaneIndex], av_frame->data[kUPlaneIndex] + uv_size);
+-        const int total_size = y_size + 2 * uv_size;
+-
+-        av_frame->format = context->pix_fmt;
+-        av_frame->buf[0] = av_buffer_create(
+-            av_frame->data[kYPlaneIndex], total_size, av_free_buffer2,
+-            std::make_unique<webrtc::VideoFrame>(webrtc::VideoFrame::Builder()
+-                                                     .set_video_frame_buffer(frame_buffer)
+-                                                     .set_rotation(webrtc::kVideoRotation_0)
+-                                                     .set_timestamp_us(0)
+-                                                     .build())
+-                .release(),
+-            0
+-        );
+-        RTC_CHECK(av_frame->buf[0]);
+-        return 0;
+-    }
+-
+-    void H264Decoder::av_free_buffer2(void* opaque, bytes::byte*) {
+-        const auto* video_frame = static_cast<webrtc::VideoFrame*>(opaque);
+-        delete video_frame;
+-    }
+-
+-    bool H264Decoder::is_initialized() const {
+-        return av_context_ != nullptr;
+-    }
++    int32_t H264Decoder::Decode(const webrtc::EncodedImage& input, bool, int64_t) {
++        if (!decoder_.ready() || !decoded_image_callback_) return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
++        if (!input.data() || !input.size()) return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+
+-    int32_t H264Decoder::Decode(const webrtc::EncodedImage& input_image, bool missing_frames, int64_t render_time_ms) {
+-        if (!is_initialized()) {
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
+-        }
+-        if (!decoded_image_callback_) {
+-            RTC_LOG(LS_WARNING)
+-                << "Configure() has been called, but a callback function "
+-                   "has not been set with RegisterDecodeCompleteCallback()";
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
+-        }
+-
+-        if (!input_image.data() || !input_image.size()) {
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+-        }
+-
+-        ScopedAVPacket packet = make_scoped_av_packet();
+-        if (!packet) {
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_ERROR;
+-        }
+-
+-        packet->data = const_cast<bytes::byte*>(input_image.data());
+-        if (input_image.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_ERROR;
+-        }
+-        packet->size = static_cast<int>(input_image.size());
+-        int result = avcodec_send_packet(av_context_.get(), packet.get());
+-        if (result < 0) {
+-            RTC_LOG(LS_ERROR) << "avcodec_send_packet error: " << result;
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_ERROR;
+-        }
+-        result = avcodec_receive_frame(av_context_.get(), av_frame_.get());
+-        if (result < 0) {
+-            RTC_LOG(LS_ERROR) << "avcodec_receive_frame error: " << result;
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_ERROR;
+-        }
+-        h264_bitstream_parser_.ParseBitstream(input_image);
+-        const std::optional<int> qp = h264_bitstream_parser_.GetLastSliceQp();
+-
+-        const auto* input_frame = static_cast<webrtc::VideoFrame*>(av_buffer_get_opaque(av_frame_->buf[0]));
+-        RTC_DCHECK(input_frame);
+-        const webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer = input_frame->video_frame_buffer();
+-
+-        const webrtc::PlanarYuvBuffer* planar_yuv_buffer = nullptr;
+-        const webrtc::PlanarYuv8Buffer* planar_yuv8_buffer = nullptr;
+-        const webrtc::PlanarYuv16BBuffer* planar_yuv16_buffer = nullptr;
+-        const webrtc::VideoFrameBuffer::Type video_frame_buffer_type = frame_buffer->type();
+-
+-        switch (video_frame_buffer_type) {
+-        case webrtc::VideoFrameBuffer::Type::kI420:
+-            planar_yuv_buffer = frame_buffer->GetI420();
+-            planar_yuv8_buffer = reinterpret_cast<const webrtc::PlanarYuv8Buffer*>(planar_yuv_buffer);
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI444:
+-            planar_yuv_buffer = frame_buffer->GetI444();
+-            planar_yuv8_buffer = reinterpret_cast<const webrtc::PlanarYuv8Buffer*>(planar_yuv_buffer);
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI422:
+-            planar_yuv_buffer = frame_buffer->GetI422();
+-            planar_yuv8_buffer = reinterpret_cast<const webrtc::PlanarYuv8Buffer*>(planar_yuv_buffer);
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI010:
+-            planar_yuv_buffer = frame_buffer->GetI010();
+-            planar_yuv16_buffer = reinterpret_cast<const webrtc::PlanarYuv16BBuffer*>(planar_yuv_buffer);
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI210:
+-            planar_yuv_buffer = frame_buffer->GetI210();
+-            planar_yuv16_buffer = reinterpret_cast<const webrtc::PlanarYuv16BBuffer*>(planar_yuv_buffer);
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI410:
+-            planar_yuv_buffer = frame_buffer->GetI410();
+-            planar_yuv16_buffer = reinterpret_cast<const webrtc::PlanarYuv16BBuffer*>(planar_yuv_buffer);
+-            break;
+-        default:
+-            RTC_LOG(LS_ERROR) << "frame_buffer type: " << static_cast<int32_t>(video_frame_buffer_type) << " is not supported!";
++        Picture image;
++        const auto status = decoder_.decode(image, input.data(), input.size(), input.RtpTimestamp());
++        if (status == CiscoDecoder::Result::pending) return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
++        if (status != CiscoDecoder::Result::frame) {
+             report_error();
+             return WEBRTC_VIDEO_CODEC_ERROR;
+         }
+-
+-        RTC_DCHECK_LE(av_frame_->width, planar_yuv_buffer->width());
+-        RTC_DCHECK_LE(av_frame_->height, planar_yuv_buffer->height());
+-
+-        switch (video_frame_buffer_type) {
+-        case webrtc::VideoFrameBuffer::Type::kI420:
+-        case webrtc::VideoFrameBuffer::Type::kI444:
+-        case webrtc::VideoFrameBuffer::Type::kI422: {
+-            RTC_DCHECK_GE(av_frame_->data[kYPlaneIndex], planar_yuv8_buffer->DataY());
+-            RTC_DCHECK_LE(
+-                av_frame_->data[kYPlaneIndex] + av_frame_->linesize[kYPlaneIndex] * av_frame_->height,
+-                planar_yuv8_buffer->DataY() +
+-                    planar_yuv8_buffer->StrideY() * planar_yuv8_buffer->height()
+-            );
+-            RTC_DCHECK_GE(av_frame_->data[kUPlaneIndex], planar_yuv8_buffer->DataU());
+-            RTC_DCHECK_LE(
+-                av_frame_->data[kUPlaneIndex] + av_frame_->linesize[kUPlaneIndex] * planar_yuv8_buffer->ChromaHeight(),
+-                planar_yuv8_buffer->DataU() + planar_yuv8_buffer->StrideU() * planar_yuv8_buffer->ChromaHeight()
+-            );
+-            RTC_DCHECK_GE(av_frame_->data[kVPlaneIndex], planar_yuv8_buffer->DataV());
+-            RTC_DCHECK_LE(
+-                av_frame_->data[kVPlaneIndex] + av_frame_->linesize[kVPlaneIndex] * planar_yuv8_buffer->ChromaHeight(),
+-                planar_yuv8_buffer->DataV() + planar_yuv8_buffer->StrideV() * planar_yuv8_buffer->ChromaHeight()
+-            );
+-            break;
+-        }
+-        case webrtc::VideoFrameBuffer::Type::kI010:
+-        case webrtc::VideoFrameBuffer::Type::kI210:
+-        case webrtc::VideoFrameBuffer::Type::kI410: {
+-            RTC_DCHECK_GE(av_frame_->data[kYPlaneIndex], reinterpret_cast<const bytes::byte*>(planar_yuv16_buffer->DataY()));
+-            RTC_DCHECK_LE(
+-                av_frame_->data[kYPlaneIndex] + av_frame_->linesize[kYPlaneIndex] * av_frame_->height,
+-                reinterpret_cast<const bytes::byte*>(planar_yuv16_buffer->DataY()) + planar_yuv16_buffer->StrideY() * 2 * planar_yuv16_buffer->height()
+-            );
+-            RTC_DCHECK_GE(av_frame_->data[kUPlaneIndex], reinterpret_cast<const bytes::byte*>(planar_yuv16_buffer->DataU()));
+-            RTC_DCHECK_LE(
+-                av_frame_->data[kUPlaneIndex] + av_frame_->linesize[kUPlaneIndex] * planar_yuv16_buffer->ChromaHeight(),
+-                reinterpret_cast<const bytes::byte*>(planar_yuv16_buffer->DataU()) + planar_yuv16_buffer->StrideU() * 2 * planar_yuv16_buffer->ChromaHeight()
+-            );
+-            RTC_DCHECK_GE(av_frame_->data[kVPlaneIndex], reinterpret_cast<const bytes::byte*>(planar_yuv16_buffer->DataV()));
+-            RTC_DCHECK_LE(
+-                av_frame_->data[kVPlaneIndex] + av_frame_->linesize[kVPlaneIndex] * planar_yuv16_buffer->ChromaHeight(),
+-                reinterpret_cast<const bytes::byte*>(planar_yuv16_buffer->DataV()) + planar_yuv16_buffer->StrideV() * 2 * planar_yuv16_buffer->ChromaHeight()
+-            );
+-            break;
+-        }
+-        default:
+-            RTC_LOG(LS_ERROR) << "frame_buffer type: " << static_cast<int32_t>(video_frame_buffer_type) << " is not supported!";
+-            // ReSharper disable once CppDFAUnreachableCode
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_ERROR;
+-        }
+-
+-        webrtc::scoped_refptr<webrtc::VideoFrameBuffer> cropped_buffer;
+-        switch (video_frame_buffer_type) {
+-        case webrtc::VideoFrameBuffer::Type::kI420:
+-            cropped_buffer = webrtc::WrapI420Buffer(
+-                av_frame_->width, av_frame_->height, av_frame_->data[kYPlaneIndex],
+-                av_frame_->linesize[kYPlaneIndex], av_frame_->data[kUPlaneIndex],
+-                av_frame_->linesize[kUPlaneIndex], av_frame_->data[kVPlaneIndex],
+-                av_frame_->linesize[kVPlaneIndex],
+-                // ReSharper disable once CppLambdaCaptureNeverUsed
+-                [frame_buffer] {}
+-            );
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI444:
+-            cropped_buffer = webrtc::WrapI444Buffer(
+-                av_frame_->width, av_frame_->height, av_frame_->data[kYPlaneIndex],
+-                av_frame_->linesize[kYPlaneIndex], av_frame_->data[kUPlaneIndex],
+-                av_frame_->linesize[kUPlaneIndex], av_frame_->data[kVPlaneIndex],
+-                av_frame_->linesize[kVPlaneIndex],
+-                // ReSharper disable once CppLambdaCaptureNeverUsed
+-                [frame_buffer] {}
+-            );
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI422:
+-            cropped_buffer = webrtc::WrapI422Buffer(
+-                av_frame_->width, av_frame_->height, av_frame_->data[kYPlaneIndex],
+-                av_frame_->linesize[kYPlaneIndex], av_frame_->data[kUPlaneIndex],
+-                av_frame_->linesize[kUPlaneIndex], av_frame_->data[kVPlaneIndex],
+-                av_frame_->linesize[kVPlaneIndex],
+-                // ReSharper disable once CppLambdaCaptureNeverUsed
+-                [frame_buffer] {}
+-            );
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI010:
+-            cropped_buffer = webrtc::WrapI010Buffer(
+-                av_frame_->width, av_frame_->height,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kYPlaneIndex]),
+-                av_frame_->linesize[kYPlaneIndex] / 2,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kUPlaneIndex]),
+-                av_frame_->linesize[kUPlaneIndex] / 2,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kVPlaneIndex]),
+-                av_frame_->linesize[kVPlaneIndex] / 2,
+-                // ReSharper disable once CppLambdaCaptureNeverUsed
+-                [frame_buffer] {}
+-            );
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI210:
+-            cropped_buffer = webrtc::WrapI210Buffer(
+-                av_frame_->width, av_frame_->height,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kYPlaneIndex]),
+-                av_frame_->linesize[kYPlaneIndex] / 2,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kUPlaneIndex]),
+-                av_frame_->linesize[kUPlaneIndex] / 2,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kVPlaneIndex]),
+-                av_frame_->linesize[kVPlaneIndex] / 2,
+-                // ReSharper disable once CppLambdaCaptureNeverUsed
+-                [frame_buffer] {}
+-            );
+-            break;
+-        case webrtc::VideoFrameBuffer::Type::kI410:
+-            cropped_buffer = webrtc::WrapI410Buffer(
+-                av_frame_->width, av_frame_->height,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kYPlaneIndex]),
+-                av_frame_->linesize[kYPlaneIndex] / 2,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kUPlaneIndex]),
+-                av_frame_->linesize[kUPlaneIndex] / 2,
+-                reinterpret_cast<const uint16_t*>(av_frame_->data[kVPlaneIndex]),
+-                av_frame_->linesize[kVPlaneIndex] / 2,
+-                // ReSharper disable once CppLambdaCaptureNeverUsed
+-                [frame_buffer] {}
+-            );
+-            break;
+-        default:
+-            RTC_LOG(LS_ERROR) << "frame_buffer type: " << static_cast<int32_t>(video_frame_buffer_type) << " is not supported!";
+-            // ReSharper disable once CppDFAUnreachableCode
+-            report_error();
+-            return WEBRTC_VIDEO_CODEC_ERROR;
+-        }
+-
+-        const webrtc::ColorSpace& color_space = input_image.ColorSpace() ? *input_image.ColorSpace() : extract_h264_color_space(av_context_.get());
+-
+-        auto decoded_frame = webrtc::VideoFrame::Builder()
+-                                 .set_video_frame_buffer(cropped_buffer)
+-                                 .set_rtp_timestamp(input_image.RtpTimestamp())
+-                                 .set_color_space(color_space)
+-                                 .build();
+-
+-        decoded_image_callback_->Decoded(decoded_frame, std::nullopt, qp);
+-        av_frame_unref(av_frame_.get());
+-        input_frame = nullptr;
++        auto buffer = webrtc::I420Buffer::Copy(image.width, image.height,
++            image.planes[0], image.stride_y, image.planes[1], image.stride_uv,
++            image.planes[2], image.stride_uv);
++        if (!buffer) return WEBRTC_VIDEO_CODEC_MEMORY;
++        auto builder = webrtc::VideoFrame::Builder();
++        builder.set_video_frame_buffer(buffer).set_rtp_timestamp(static_cast<uint32_t>(image.pts));
++        if (input.ColorSpace()) builder.set_color_space(*input.ColorSpace());
++        auto frame = builder.build();
++        h264_bitstream_parser_.ParseBitstream(input);
++        decoded_image_callback_->Decoded(frame, std::nullopt, h264_bitstream_parser_.GetLastSliceQp());
+         return WEBRTC_VIDEO_CODEC_OK;
+     }
+ } // openh264
+diff --git a/wrtc/src/video_factory/software/cisco/h264_encoder.cpp b/wrtc/src/video_factory/software/cisco/h264_encoder.cpp
+--- a/wrtc/src/video_factory/software/cisco/h264_encoder.cpp
++++ b/wrtc/src/video_factory/software/cisco/h264_encoder.cpp
+@@ -13,6 +13,7 @@
+ #include <system_wrappers/include/metrics.h>
+ #include <modules/video_coding/include/video_error_codes.h>
+ #include <modules/video_coding/utility/simulcast_utility.h>
++#include <wrtc/video_factory/software/openh264/cisco_module.hpp>
+ #include <wrtc/video_factory/software/openh264/h264_encoder.hpp>
+ #include <modules/video_coding/utility/simulcast_rate_allocator.h>
+ #include <modules/video_coding/svc/create_scalability_structure.h>
+@@ -84,15 +85,13 @@ namespace openh264 {
+         }
+
+         for (int i = 0, idx = number_of_streams - 1; i < number_of_streams; ++i, --idx) {
+-            ISVCEncoder* openh264_encoder;
+-            if (WelsCreateSVCEncoder(&openh264_encoder) != 0) {
++            ISVCEncoder* openh264_encoder = create_encoder();
++            if (!openh264_encoder) {
+                 RTC_LOG(LS_ERROR) << "Failed to create OpenH264 encoder";
+-                RTC_DCHECK(!openh264_encoder);
+                 Release();
+                 report_error();
+                 return WEBRTC_VIDEO_CODEC_ERROR;
+             }
+-            RTC_DCHECK(openh264_encoder);
+             int32_t i_trace_level = WELS_LOG_QUIET;
+             openh264_encoder->SetOption(ENCODER_OPTION_TRACE_LEVEL, &i_trace_level);
+             encoders_[i] = openh264_encoder;
+@@ -115,16 +114,21 @@ namespace openh264 {
+             configurations_[i].max_bps = codec_.maxBitrate * 1000;
+             configurations_[i].target_bps = codec_.startBitrate * 1000;
+
+-            const SEncParamExt encoder_params = create_encoder_params(i);
+-
+-            if (openh264_encoder->InitializeExt(&encoder_params) != 0) {
++            const auto encoder_params = create_encoder_params(i);
++            if (!encoder_params || openh264_encoder->InitializeExt(&*encoder_params) != 0) {
+                 RTC_LOG(LS_ERROR) << "Failed to initialize OpenH264 encoder";
++                encoders_[i] = nullptr;
++                destroy_encoder(openh264_encoder);
+                 Release();
+                 report_error();
+                 return WEBRTC_VIDEO_CODEC_ERROR;
+             }
+             int video_format = videoFormatI420;
+-            openh264_encoder->SetOption(ENCODER_OPTION_DATAFORMAT, &video_format);
++            if (openh264_encoder->SetOption(ENCODER_OPTION_DATAFORMAT, &video_format) != 0) {
++                Release();
++                report_error();
++                return WEBRTC_VIDEO_CODEC_ERROR;
++            }
+             const size_t new_capacity = CalcBufferSize(
+                 webrtc::VideoType::kI420,
+                 codec_.simulcastStream[idx].width,
+@@ -167,8 +171,8 @@ namespace openh264 {
+     int32_t H264Encoder::Release() {
+         while (!encoders_.empty()) {
+             if (ISVCEncoder* openh264_encoder = encoders_.back()) {
+-                RTC_CHECK_EQ(0, openh264_encoder->Uninitialize());
+-                WelsDestroySVCEncoder(openh264_encoder);
++                openh264_encoder->Uninitialize();
++                destroy_encoder(openh264_encoder);
+             }
+             encoders_.pop_back();
+         }
+@@ -468,9 +472,9 @@ namespace openh264 {
+         return std::nullopt;
+     }
+
+-    SEncParamExt H264Encoder::create_encoder_params(const size_t i) const {
+-        SEncParamExt encoder_params;
+-        encoders_[i]->GetDefaultParams(&encoder_params);
++    std::optional<SEncParamExt> H264Encoder::create_encoder_params(const size_t i) const {
++        SEncParamExt encoder_params{};
++        if (encoders_[i]->GetDefaultParams(&encoder_params) != 0) return std::nullopt;
+         if (codec_.mode == webrtc::VideoCodecMode::kRealtimeVideo) {
+             encoder_params.iUsageType = CAMERA_VIDEO_REAL_TIME;
+         } else if (codec_.mode == webrtc::VideoCodecMode::kScreensharing) {
+diff --git a/wrtc/src/video_factory/video_base_config.cpp b/wrtc/src/video_factory/video_base_config.cpp
+--- a/wrtc/src/video_factory/video_base_config.cpp
++++ b/wrtc/src/video_factory/video_base_config.cpp
+@@ -68,8 +68,6 @@ namespace wrtc::video_factory {
+                     true
+                 )
+             );
+-        } else if (codec_ == webrtc::kVideoCodecH265) {
+-            r.emplace_back(webrtc::kH265CodecName);
+         }
+         return r;
+     }
+diff --git a/wrtc/src/video_factory/video_decoder_factory.cpp b/wrtc/src/video_factory/video_decoder_factory.cpp
+--- a/wrtc/src/video_factory/video_decoder_factory.cpp
++++ b/wrtc/src/video_factory/video_decoder_factory.cpp
+@@ -10,9 +10,10 @@ namespace wrtc::video_factory {
+
+     std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
+         const std::lock_guard lock(mutex_);
+-        int n = 0;
++        // Create may be called before GetSupportedFormats, including
++        // for an unsupported codec offered by a remote participant.
+         for (const auto& enc : decoders_) {
+-            for (auto supported_formats = formats_[n++]; const auto& f : supported_formats) {
++            for (const auto& f : enc.get_supported_formats()) {
+                 if (f.IsSameCodec(format)) {
+                     return enc.create_video_codec(env, format);
+                 }
+@@ -23,12 +24,10 @@ namespace wrtc::video_factory {
+
+     std::vector<webrtc::SdpVideoFormat> VideoDecoderFactory::GetSupportedFormats() const {
+         const std::lock_guard lock(mutex_);
+-        formats_.clear();
+         std::vector<webrtc::SdpVideoFormat> r;
+         for (const auto& enc : decoders_) {
+             auto formats = enc.get_supported_formats();
+             r.insert(r.end(), formats.begin(), formats.end());
+-            formats_.push_back(formats);
+         }
+         return r;
+     }
+diff --git a/wrtc/src/video_factory/video_encoder_factory.cpp b/wrtc/src/video_factory/video_encoder_factory.cpp
+--- a/wrtc/src/video_factory/video_encoder_factory.cpp
++++ b/wrtc/src/video_factory/video_encoder_factory.cpp
+@@ -10,9 +10,10 @@ namespace wrtc::video_factory {
+
+     std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
+         const std::lock_guard lock(mutex_);
+-        int n = 0;
++        // Create may be called before GetSupportedFormats, including
++        // for an unsupported codec offered by a remote participant.
+         for (const auto& enc : encoders_) {
+-            for (auto supported_formats = formats_[n++]; const auto& f : supported_formats) {
++            for (const auto& f : enc.get_supported_formats()) {
+                 if (f.IsSameCodec(format)) {
+                     return enc.create_video_codec(env, format);
+                 }
+@@ -23,12 +24,10 @@ namespace wrtc::video_factory {
+
+     std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats() const {
+         const std::lock_guard lock(mutex_);
+-        formats_.clear();
+         std::vector<webrtc::SdpVideoFormat> r;
+         for (const auto& enc : encoders_) {
+             auto formats = enc.get_supported_formats();
+             r.insert(r.end(), formats.begin(), formats.end());
+-            formats_.push_back(formats);
+         }
+         return r;
+     }
+diff --git a/wrtc/src/video_factory/video_factory_config.cpp b/wrtc/src/video_factory/video_factory_config.cpp
+--- a/wrtc/src/video_factory/video_factory_config.cpp
++++ b/wrtc/src/video_factory/video_factory_config.cpp
+@@ -5,6 +5,7 @@
+ #ifndef IS_ANDROID
+ #include <wrtc/video_factory/video_factory_config.hpp>
+ #include <wrtc/video_factory/software/google/google.hpp>
++#include <wrtc/video_factory/software/openh264/cisco_module.hpp>
+ #include <wrtc/video_factory/software/openh264/openh264.hpp>
+ #include <wrtc/video_factory/software/vlc/vlc.hpp>
+
+@@ -19,9 +20,10 @@ namespace wrtc::video_factory {
+         vlc::add_encoders(encoders);
+         vlc::add_decoders(decoders);
+
+-        // OpenH264 (Software, H264)
+-        openh264::add_encoders(encoders);
+-        openh264::add_decoders(decoders);
++        if (openh264::module_available()) {
++            openh264::add_encoders(encoders);
++            openh264::add_decoders(decoders);
++        }
+
+         // NVCODEC (Hardware, VP8, VP9, H264)
+         // TODO: @Lauren Add NVCODEC encoder-decoder when available
