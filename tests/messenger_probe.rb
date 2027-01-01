@@ -304,7 +304,7 @@ class MessengerProbeTest < Minitest::Test
       list = form.fields.first
       assert_equal "recent", list.keys.fetch(list.index)
       list.trigger(:focus)
-      refute list.options_menu.shortcuts.key?("w")
+      assert list.options_menu.shortcuts.key?("w")
       tick = proc { |count| count.times { clock += 0.25; form.timer.call } }
       yield list, tick
       form.cancel_button.press
@@ -430,6 +430,19 @@ class MessengerProbeTest < Minitest::Test
     assert_match(/point=read_timer .*trigger=enter reason=explicit_read elapsed_ms=0/, trial)
     assert_match(/point=read_check trigger=enter .*through=1/, trial)
     refute_match(/reason=threshold|private-cursor|CRITICAL/, trial)
+  end
+
+  def test_group_ctrl_w_on_a_message_sends_one_message_receipt_without_waiting
+    pipe, chat = unread_group_with_older_row
+    trial = with_group_timer(chat) do |list, tick|
+      list.options_menu.shortcuts.fetch("w").call
+      tick.call(1)
+      assert_equal 0, @hub.inbox.chats.fetch(chat.key).unread
+      tick.call(14)
+    end
+    reads = pipe.requests.select { |r| r["op"] == "read" }
+    assert_equal [["recent", true]], reads.map { |r| r.values_at("id", "single") }
+    assert_match(/point=read_check trigger=menu_or_shortcut .*through=1/, trial)
   end
 
   def test_group_ctrl_w_in_the_inbox_and_widget_sends_a_whole_thread_receipt
@@ -954,7 +967,7 @@ class MessengerProbeTest < Minitest::Test
         assert_equal "recent", list.keys.fetch(list.index)
         assert_equal "Mój szkic", editor.text
       end
-      assert_equal %w[recent newest], list.keys
+      assert_equal %w[newest recent], list.keys
       status = "pin"
       @hub.history(chat)
       assert_equal :ms_pin, @hub.diagnostics.entries.last.result

@@ -194,7 +194,7 @@ class ConversationCommandsTest < Minitest::Test
       editor.set_text(text + "x")
       editor.enter(0x11)
       assert_equal text + "x", editor.message_text
-      list.index = 2
+      list.index = 0
       Form.steps << proc do |modal|
         field = modal.fields.first
         field.set_text(text + "x")

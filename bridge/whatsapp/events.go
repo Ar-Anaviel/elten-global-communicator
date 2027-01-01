@@ -128,20 +128,80 @@ func (s *session) self(jid types.JID) bool {
 	return id == s.client.Store.GetJID().ToNonAD() || id == s.client.Store.GetLID().ToNonAD()
 }
 
-func unreadIDs(raw *waHistorySync.Conversation) (map[string]bool, int) {
+func orderedHistoryRows(raw *waHistorySync.Conversation) []*waHistorySync.HistorySyncMsg {
+	if len(raw.GetMessages()) < 2 {
+		return raw.GetMessages()
+	}
+	rows := slices.Clone(raw.GetMessages())
+	unknownOrder := make(map[uint64]bool)
+	for _, row := range rows {
+		if row == nil || row.MsgOrderID == nil {
+			unknownOrder[row.GetMessage().GetMessageTimestamp()] = true
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b *waHistorySync.HistorySyncMsg) int {
+		left, right := a.GetMessage().GetMessageTimestamp(), b.GetMessage().GetMessageTimestamp()
+		if left != right || unknownOrder[left] {
+			return cmp.Compare(left, right)
+		}
+		return cmp.Compare(a.GetMsgOrderID(), b.GetMsgOrderID())
+	})
+	return rows
+}
+
+func (thread *conversation) reconcileHistoryOrder(rows []*waHistorySync.HistorySyncMsg, matched []*item) {
+	for start, end := 0, 0; start < len(rows); start = end {
+		stamp := rows[start].GetMessage().GetMessageTimestamp()
+		end = start + 1
+		for end < len(rows) && rows[end].GetMessage().GetMessageTimestamp() == stamp {
+			end++
+		}
+		if end-start < 2 {
+			continue
+		}
+		first, found := slices.BinarySearchFunc(thread.messages, int64(stamp), func(entry *item, time int64) int {
+			return cmp.Compare(entry.Time, time)
+		})
+		after := first + end - start
+		if !found || after > len(thread.messages) || thread.messages[after-1].Time != int64(stamp) ||
+			after < len(thread.messages) && thread.messages[after].Time == int64(stamp) {
+			continue
+		}
+		current, ordered := thread.messages[first:after], matched[start:end]
+		if slices.Equal(current, ordered) || !thread.completeHistoryTie(rows[start:end], ordered) {
+			continue
+		}
+		copy(current, ordered)
+		thread.Revision++
+		if after == len(thread.messages) {
+			thread.refreshPreview()
+		}
+	}
+}
+
+func (thread *conversation) completeHistoryTie(rows []*waHistorySync.HistorySyncMsg, entries []*item) bool {
+	seen := make(map[*item]bool, len(entries))
+	for i, entry := range entries {
+		if entry == nil || entry.live || entry.Deleted || thread.byID[entry.ID] != entry || seen[entry] ||
+			entry.Time != int64(rows[i].GetMessage().GetMessageTimestamp()) ||
+			i > 0 && rows[i-1].GetMsgOrderID() >= rows[i].GetMsgOrderID() {
+			return false
+		}
+		seen[entry] = true
+	}
+	return true
+}
+
+func unreadIDs(raw *waHistorySync.Conversation, rows []*waHistorySync.HistorySyncMsg) (map[string]bool, int) {
 	remaining := int(raw.GetUnreadCount())
 	if remaining == 0 {
 		return nil, 0
 	}
-	rows := slices.Clone(raw.GetMessages())
-	slices.SortStableFunc(rows, func(a, b *waHistorySync.HistorySyncMsg) int {
-		return cmp.Or(cmp.Compare(b.GetMessage().GetMessageTimestamp(), a.GetMessage().GetMessageTimestamp()), cmp.Compare(b.GetMsgOrderID(), a.GetMsgOrderID()))
-	})
-	if len(rows) == 0 || raw.GetLastMsgTimestamp() > rows[0].GetMessage().GetMessageTimestamp() {
+	if len(rows) == 0 || raw.GetLastMsgTimestamp() > rows[len(rows)-1].GetMessage().GetMessageTimestamp() {
 		return nil, remaining
 	}
 	ids := make(map[string]bool)
-	for _, wrapped := range rows {
+	for _, wrapped := range slices.Backward(rows) {
 		web := wrapped.GetMessage()
 		if web.GetKey().GetFromMe() {
 			continue
@@ -220,6 +280,7 @@ func (s *session) syncHistory(data *waHistorySync.HistorySync) {
 			s.mu.Unlock()
 			continue
 		}
+		hasHistory := thread != nil && len(thread.messages) > 0
 		if thread != nil {
 			if !older && stamp >= thread.syncedAt {
 				thread.syncedAt = stamp
@@ -247,7 +308,12 @@ func (s *session) syncHistory(data *waHistorySync.HistorySync) {
 			continue
 		}
 		pageEnd := stamp
-		for _, wrapped := range raw.GetMessages() {
+		rows := orderedHistoryRows(raw)
+		var matched []*item
+		if hasHistory && len(rows) > 1 {
+			matched = make([]*item, len(rows))
+		}
+		for i, wrapped := range rows {
 			if s.stopping.Load() || s.ctx.Err() != nil {
 				return
 			}
@@ -330,10 +396,22 @@ func (s *session) syncHistory(data *waHistorySync.HistorySync) {
 			}
 			s.book.resolveMentions(entry.mentions)
 			thread.insert(entry, false)
+			if matched != nil && wrapped.MsgOrderID != nil {
+				if stored := thread.byID[entry.ID]; stored != nil && stored.Mine == entry.Mine && stored.author == entry.author {
+					matched[i] = stored
+				}
+			}
+			s.mu.Unlock()
+		}
+		if matched != nil {
+			s.mu.Lock()
+			if s.book.chats[thread.ID] == thread && (!older || s.allowPhoneHistory(thread)) {
+				thread.reconcileHistoryOrder(rows, matched)
+			}
 			s.mu.Unlock()
 		}
 		if !older {
-			ids, missing := unreadIDs(raw)
+			ids, missing := unreadIDs(raw, rows)
 			s.mu.Lock()
 			if s.book.chats[thread.ID] != thread {
 				s.mu.Unlock()

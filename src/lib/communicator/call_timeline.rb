@@ -139,7 +139,7 @@ module Communicator
     # Keep server order for tied messages. A same-second text sent while
     # dialling follows the call, even after its duration becomes known.
     def interleave(messages, calls)
-      pending = calls.each_with_index.sort_by { |call, i| [call.time, i] }.map(&:first)
+      pending = Communicator.chronological(calls)
       rows = []
       messages.each do |message|
         rows << pending.shift while !pending.empty? && pending.first.time <= message.time.to_i

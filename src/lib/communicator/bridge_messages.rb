@@ -14,7 +14,7 @@ module Communicator
     end
 
     def history_page(page, cursor)
-      items = Page.merge_rows(rows(page).map { |row| message(row) }).sort_by(&:time)
+      items = Communicator.chronological(Page.merge_rows(rows(page).map { |row| message(row) }))
       older = page["cursor"]
       older = nil if older == "" || older == cursor
       Page.new(items, older && identifier(older))

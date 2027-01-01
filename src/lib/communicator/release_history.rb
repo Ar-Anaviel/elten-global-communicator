@@ -8,6 +8,21 @@ module Communicator
 
     def releases
       {
+        "0.6.60" => [
+          Language.text("Bug fixes"),
+          Language.text("EGK now recognises a delayed read confirmation from WhatsApp even after both synchronisation attempts. A conversation could previously remain in the unread widget."),
+          Language.text("When WhatsApp supplies the order of messages sent in the same second, EGK now corrects their order in previously saved history as well."),
+          Language.text("Enter now works immediately after you load the last page of earlier messages from the context menu, in either message order.")
+        ],
+        "0.6.59" => [
+          Language.text("Changes"),
+          Language.text("You can now enter an international phone number with 00 instead of + when signing in to Telegram, pairing WhatsApp or starting a WhatsApp conversation."),
+          Language.text("Conversations now show the newest messages first by default, as in Elten. EGK keeps your saved message order. You can change it in General settings."),
+          Language.text("In the message list, %{modifier}+W marks the selected message and earlier messages as read. In the conversation list and widget, it still marks the entire conversation as read.") % Communicator.shortcut_keys,
+          Language.text("Bug fixes"),
+          Language.text("EGK now checks the three-second reading time on every form update. Leaving a conversation just after this threshold could previously prevent an automatic read receipt."),
+          Language.text("Messages sent in the same second now retain their order when the history is loaded, so marking an earlier message as read does not include later messages.")
+        ],
         "0.6.58" => [
           Language.text("Changes"),
           Language.text("One setting now controls automatic playback of voice messages in WhatsApp, Messenger and Telegram. Telegram no longer asks for confirmation before playing a voice message."),

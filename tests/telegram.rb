@@ -1579,6 +1579,32 @@ class TelegramTest < Minitest::Test
     refute_includes @api.methods_called, "viewMessages"
   end
 
+  def test_ctrl_w_keeps_the_newer_telegram_message_and_the_other_chat_unread
+    previous, Session.token = Session.token, "test-session"
+    add_group
+    host = Host.new
+    hub = host.hub = Hub.new(host)
+    hub.configure(["telegram"], false, false, routes: { "telegram" => "direct" })
+    hub.send(:attach, Connections.new(telegram: @client), snapshot, ["telegram"])
+    row = hub.inbox.visible.find { |entry| entry.id == "2" }
+    Form.steps = [proc do |form|
+      list = form.fields.first
+      list.index = list.keys.index("62")
+      list.trigger(:focus)
+      list.options_menu.shortcuts.fetch("w").call
+      form.cancel_button.press
+    end]
+    ThreadView.new(hub, View.new(host), row).run
+    hub.tick
+    assert_equal 1, hub.inbox.chats.fetch(row.key).unread
+    assert_equal 62, @api.chats.fetch(2)["last_read_inbox_message_id"]
+    assert_equal 61, @api.chats.fetch(-5)["last_read_inbox_message_id"]
+  ensure
+    Form.steps = []
+    hub&.disconnect
+    Session.token = previous
+  end
+
   def test_telegram_tab_keeps_the_original_read_deadline_for_only_the_selected_message
     previous, Session.token = Session.token, "test-session"
     add_group # Same message IDs as the private conversation.

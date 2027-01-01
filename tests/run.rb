@@ -196,9 +196,9 @@ class Host
   attr_accessor :hub, :state, :history_marker
   attr_reader :notices
 
-  def initialize
+  def initialize(newest_first: nil)
     @notices = []
-    @state = {}
+    @state = { "newest_first" => newest_first }.compact
     @hidden_files = {}
   end
 

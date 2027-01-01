@@ -1,8 +1,14 @@
 module EltenAPI
   module Controls
     class FormBindings
-      def timer(form, _interval, repeat:, &block)
-        form.timer = block
+      def timer(form, interval, repeat:, &block)
+        if interval.zero?
+          form.frame = block
+          update = form.timer
+          form.timer = proc { update&.call; block.call }
+        else
+          form.timer = block
+        end
       end
 
       def close = nil
@@ -188,7 +194,7 @@ module Communicator
     class << self
       attr_accessor :steps
     end
-    attr_accessor :cancel_button, :accept_button, :timer
+    attr_accessor :cancel_button, :accept_button, :timer, :frame
     attr_reader :fields, :index
 
     def initialize(fields, **)

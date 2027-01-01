@@ -20,6 +20,8 @@ Domyślnie EGK używa języka Eltena. Jeśli go nie obsługuje, wybiera angielsk
 
 ## Łączenie konta
 
+Przy parowaniu WhatsAppa, rozpoczynaniu rozmowy w WhatsAppie i logowaniu do Telegrama możesz wpisać + lub 00 przed numerem kierunkowym kraju.
+
 W **Ustawieniach** wybierz komunikator. Naciśnij Tab, a następnie Spację, aby go włączyć. Tabem przejdź do pola **Sposób połączenia**, strzałkami wybierz metodę i kolejnym Tabem przejdź do przycisku połączenia. Jeśli EGK zapyta o zapisanie zmian, potwierdź.
 
 - **WhatsApp przez whatsmeow.** Wybierz **Sparuj WhatsApp numerem telefonu** i podaj numer z kierunkowym kraju. Na telefonie w WhatsAppie otwórz listę połączonych urządzeń, wybierz łączenie urządzenia numerem telefonu i wpisz kod podany przez EGK. Wróć do EGK i wybierz **Kod wpisany na telefonie. Sprawdź połączenie**. Kamera nie jest potrzebna.
@@ -36,10 +38,12 @@ Przez Beeper w EGK nie można dzwonić ani odbierać połączeń, nagrywać i od
 
 ## Czytanie i odpowiadanie
 
-W **Skrzynce odbiorczej** wybierz rozmowę i naciśnij Enter. Pozostawienie zaznaczenia na wiadomości przez kilka sekund lub otwarcie jej Enterem może wysłać potwierdzenie odczytu.
+W **Skrzynce odbiorczej** wybierz rozmowę i naciśnij Enter. EGK domyślnie pokazuje najnowsze wiadomości na górze i zachowuje wcześniejszy wybór. W ustawieniach ogólnych możesz zmienić **Kolejność wiadomości w rozmowie**.
+
+Pozostawienie zaznaczenia na wiadomości w aktywnej rozmowie przez ponad trzy sekundy lub otwarcie jej Enterem może oznaczyć ją i wcześniejsze wiadomości jako przeczytane. Jeśli zaczniesz od najnowszej wiadomości, odczyt może objąć całą rozmowę.
 
 - **Ctrl+N** rozpoczyna rozmowę. **Ctrl+F** przeszukuje listę rozmów, a w otwartym czacie wczytane wiadomości. **Ctrl+R** odświeża listę.
-- **Ctrl+W** oznacza rozmowę w skrzynce jako przeczytaną. **Ctrl+U** przechodzi w czacie do pierwszej wczytanej nieprzeczytanej wiadomości.
+- **Ctrl+W** na liście wiadomości oznacza jako przeczytane wiadomości do wybranej włącznie. W skrzynce i widżecie oznacza całą rozmowę jako przeczytaną. **Ctrl+U** przechodzi w czacie do pierwszej wczytanej nieprzeczytanej wiadomości.
 - **Enter** otwiera pełny tekst. **Ctrl+O** pozwala odpowiedzieć na wybraną wiadomość. Aby napisać nową wiadomość, przejdź Tabem do pola tekstowego. Enter wstawia nowy wiersz. **Ctrl+Enter** wysyła.
 - **Ctrl+H** ukrywa rozmowę lokalnie do czasu jej przywrócenia. W menu kontekstowym skrzynki otwórz **Ukryte rozmowy**, wybierz rozmowę i ponownie naciśnij **Ctrl+H**. Po przywróceniu ostatniej rozmowy lista pozostanie otwarta. Zamknij ją klawiszem Escape.
 

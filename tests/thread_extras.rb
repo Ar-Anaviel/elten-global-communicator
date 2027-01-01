@@ -16,12 +16,12 @@ class ThreadExtrasTest < Minitest::Test
     Form.steps = [proc do |form|
       list = form.fields.first
       list.options_menu.choose(/^Dodaj zakładkę/)
-      assert_match(/Zakładka.*\r\n\r\n\d\d:\d\d\z/, list.options.last)
+      assert_match(/Zakładka.*\r\n\r\n\d\d:\d\d\z/, list.options.first)
       list.options_menu.choose(/^Przejdź do cytowanej/)
-      assert_equal 0, list.index
+      assert_equal 1, list.index
       @screen.choice = 0
       list.options_menu.choose(/^Zakładki we/)
-      assert_equal 1, list.index
+      assert_equal 0, list.index
       form.cancel_button.press
     end]
     @screen.run

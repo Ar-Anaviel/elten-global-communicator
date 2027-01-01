@@ -28,10 +28,10 @@ module Communicator
       prompt += " " + Language.text("EGK will try to resume your session automatically on startup and if the connection is lost. You can disable this in WhatsApp settings.") if @hub.wa_auto
       return unless auth_confirm("whatsapp", :consent, prompt, version)
       number = auth_input("whatsapp", :phone, version) do
-        input_text(Language.text("WhatsApp phone number with country code, for example +48 followed by nine digits"), escapable: true, max_length: 26)
+        input_text(Language.text("WhatsApp phone number with country code, for example +48 or 0048 followed by nine digits"), escapable: true, max_length: 26)
       end
       return unless number
-      unless number.delete(" ()-").match?(/\A\+?[1-9][0-9]{6,14}\z/)
+      unless InternationalPhone.valid?(number)
         auth_event("whatsapp", :phone, :auth_validation, :format, issue: number.empty? ? :empty : :invalid_format)
         return alert(Language.text("Enter the full phone number including the country code."))
       end

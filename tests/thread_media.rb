@@ -28,7 +28,7 @@ class MediaWorkflowTest < Minitest::Test
     Session.token = "sim"
     @host = Host.new
     @hub = @host.hub = Hub.new(@host)
-    @hub.configure(%w[messenger whatsapp], false, false, routes: { "messenger" => "beeper" })
+    @hub.configure(%w[messenger whatsapp], false, false, newest_first: false, routes: { "messenger" => "beeper" })
     @hub.connect(Beeper.new(FixtureAPI.new))
     @pipe = Pipe.new
     @hub.pair_whatsapp("12025550143", WhatsApp.new(@pipe, @hub.diagnostics)) { true }

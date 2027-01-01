@@ -336,7 +336,7 @@ class DocumentsTest < Minitest::Test
 
   def test_document_send_retains_only_description_and_keeps_reply_marker
     Session.token = "session"
-    host = Host.new
+    host = Host.new(newest_first: false)
     hub = host.hub = Hub.new(host)
     Communicator::FixtureClient.connect(hub)
     chat = hub.inbox.visible.first

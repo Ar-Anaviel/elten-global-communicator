@@ -155,7 +155,7 @@ class CallTest < Minitest::Test
     Session.token = "session"
     @host = Host.new
     @hub = @host.hub = Hub.new(@host)
-    @hub.configure(NETWORKS.keys, false, false, call_notifications: NETWORKS.keys,
+    @hub.configure(NETWORKS.keys, false, false, newest_first: false, call_notifications: NETWORKS.keys,
       wa_auto: false, routes: NETWORKS.keys.to_h { |key| [key, "direct"] })
     @wa, @ms = Client.new, Client.new
     @chat = Chat.new(Account.new("whatsapp", "a", ""), "c", "Maria", 1, 0, nil, false, false,

@@ -6,7 +6,7 @@ class ThreadCallRowsTest < Minitest::Test
     MenuSimulation.pages = []
     @host = Host.new
     @hub = @host.hub = Hub.new(@host)
-    @hub.configure(["whatsapp"], false, false)
+    @hub.configure(["whatsapp"], false, false, newest_first: false)
     @pipe = WhatsAppTest::Pipe.new
     @time = Time.now.to_i - 10
     @pipe.messages = %w[Pierwsza Druga].map.with_index do |text, i|

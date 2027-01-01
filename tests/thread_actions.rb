@@ -45,7 +45,7 @@ class ThreadActionsTest < Minitest::Test
 
   def setup
     Session.token = "sample"
-    @host = Host.new
+    @host = Host.new(newest_first: false)
     @hub = @host.hub = Hub.new(@host)
     Communicator::FixtureClient.connect(@hub)
     @chat = @hub.inbox.visible.find { |item| item.account.network == "whatsapp" }
@@ -777,7 +777,7 @@ class TelegramTest
     Session.token = "simulated"
     host = Host.new
     hub = host.hub = Hub.new(host)
-    hub.configure(["telegram"], false, false)
+    hub.configure(["telegram"], false, false, newest_first: false)
     def @api.start(token) = :td_ready
     text = "Prywatne https://youtu.be/K4w2J-bV9_I?si=test#t=9"
     item = @api.messages[2].first

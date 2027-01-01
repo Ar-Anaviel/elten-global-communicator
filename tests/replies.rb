@@ -3,7 +3,7 @@ class RepliesTest < Minitest::Test
 
   def setup
     Session.token = "sample"
-    @host = Host.new
+    @host = Host.new(newest_first: false)
     @hub = @host.hub = Hub.new(@host)
     @view = View.new(@host)
     MenuSimulation.pages = []

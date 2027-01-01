@@ -15,7 +15,7 @@ module Communicator
     end
   end
 
-  VERSION = "0.6.58"
+  VERSION = "0.6.60"
 
   def self.mac?
     ::Programs.platform_target == "osx-arm64"
@@ -213,6 +213,10 @@ module Communicator
     def initialize(reaction_events: [].freeze, missing_accounts: [].freeze, **fields)
       super
     end
+  end
+
+  def self.chronological(rows)
+    rows.sort_by.with_index { |row, index| [row.time, index] }
   end
 
   def self.label(value, size = 160)

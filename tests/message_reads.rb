@@ -9,7 +9,7 @@ class MessageReadsTest < Minitest::Test
   def setup
     Session.token = "sample"
     MenuSimulation.pages = []
-    @host = Host.new
+    @host = Host.new(newest_first: false)
     @hub = @host.hub = Hub.new(@host)
     @view = View.new(@host)
     Communicator::FixtureClient.connect(@hub)
@@ -743,17 +743,20 @@ class MessageReadsTest < Minitest::Test
     assert_equal 1, @pipe.requests.count { |r| r["op"] == "read_message" }
   end
 
-  def test_lingering_on_last_message_reads_the_entire_prefix_once
+  def two_unread_whatsapp_messages(group: false)
     direct_whatsapp
     @pipe.messages = %w[m1 m2].map.with_index do |id, index|
-      { "id" => id, "sender" => "Jan", "time" => 1720000000 + index,
+      { "id" => id, "sender" => "Jan", "time" => 1720000000 + (group ? 0 : index),
         "text" => "Wpis #{index}", "mine" => false, "unread" => true }
     end
     @pipe.preview = "m2"
     @pipe.unread = 2
+    @pipe.summary = { "group" => group }
     @pipe.define_singleton_method(:call) do |data, token, **options|
       unless data.fetch("op") == "read_message"
-        next super(data, token, **options)
+        result = super(data, token, **options)
+        result["cursor"] = "page-before" if group && data["op"] == "history"
+        next result
       end
       @requests << data
       index = @messages.index { |row| row["id"] == data.fetch("id") }
@@ -762,6 +765,75 @@ class MessageReadsTest < Minitest::Test
       { "unread" => @unread }
     end
     @hub.refresh
+    @chat = @hub.inbox.chats.fetch(@chat.key)
+  end
+
+  def test_group_auto_read_uses_the_first_form_update_after_three_seconds
+    two_unread_whatsapp_messages(group: true)
+    @hub.configure(["whatsapp"], true, false, unread_only: ["whatsapp"], hide_empty_widget: true)
+    widget = InboxWidgetTest::Extension.new
+    @host.define_singleton_method(:registration) { widget }
+    InboxWidget.new(@view, @host).register(widget)
+    assert widget.visible?
+    clock = 0.0
+    thread = ThreadView.new(@hub, @view, @chat)
+    thread.define_singleton_method(:now) { clock }
+    Form.steps = [proc do |form|
+      list = form.fields.first
+      list.trigger(:focus)
+      assert_equal "m2", list.keys.fetch(list.index)
+      assert_includes list.keys, :older
+      clock = 3.0
+      form.timer.call
+      refute @pipe.requests.any? { |r| r["op"] == "read_message" }
+      clock = 3.015
+      form.frame.call
+      form.cancel_button.press
+    end]
+    thread.run
+    widget.timer.call
+    assert_equal 1, widget.refreshes
+    assert_equal %w[m2], @pipe.requests.filter_map { |r| r["id"] if r["op"] == "read_message" }
+    assert_equal 0, unread
+    refute widget.visible?
+    @hub.refresh
+    refute widget.visible?
+    assert_match(/reason=threshold elapsed_ms=3015/, @hub.diagnostics.report)
+  end
+
+  def test_group_ctrl_w_reads_only_to_the_selected_id_in_both_orders
+    [true, false].each do |newest_first|
+      two_unread_whatsapp_messages(group: true)
+      @hub.configure(["whatsapp"], false, true, newest_first: newest_first)
+      timed_thread do |_form, list, tick|
+        assert_equal (newest_first ? ["m2", "m1"] : ["m1", "m2"]), list.keys.take(2)
+        stale = list.options_menu.shortcuts.fetch("w")
+        list.index = list.keys.index(:older)
+        list.trigger(:move)
+        refute list.options_menu.shortcuts.key?("w")
+        list.index = list.keys.index("m1")
+        list.trigger(:move)
+        stale.call
+        refute @pipe.requests.any? { |r| r["op"] == "read_message" }
+        menu = list.options_menu
+        assert_same menu.options.fetch("Oznacz wiadomości do tej włącznie jako przeczytane"), menu.shortcuts.fetch("w")
+        menu.shortcuts.fetch("w").call
+        menu.shortcuts.fetch("w").call
+        tick.call(1)
+        assert_equal 1, unread
+        assert_equal [false, true], @pipe.messages.map { |m| m["unread"] }
+        refute list.options_menu.shortcuts.key?("w")
+        tick.call(15)
+        assert_equal 1, unread
+      end
+      assert_equal %w[m1], @pipe.requests.filter_map { |r| r["id"] if r["op"] == "read_message" }
+      refute @pipe.requests.any? { |r| r["op"] == "read" }
+      assert_match(/action=message_read .*trigger=menu_or_shortcut .*through=1/, @hub.diagnostics.report)
+    end
+  end
+
+  def test_lingering_on_last_message_reads_the_entire_prefix_once
+    two_unread_whatsapp_messages
     timed_thread do |_form, list, tick|
       tick.call(18)
       assert_equal 0, unread

@@ -43,7 +43,7 @@ class ForwardingTest < Minitest::Test
     @host = Host.new
     @hub = @host.hub = Hub.new(@host)
     @view = View.new(@host)
-    @hub.configure(["whatsapp"], false, true)
+    @hub.configure(["whatsapp"], false, true, newest_first: false)
     @pipe = Pipe.new
     @hub.pair_whatsapp(nil, WhatsApp.new(@pipe, @hub.diagnostics), restore: true)
     @chat = @hub.inbox.visible.find { |row| row.id == "test-thread" }

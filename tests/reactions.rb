@@ -32,7 +32,7 @@ class WhatsAppTest
     Form.steps = [proc do |form|
       list = form.fields.first
       assert_equal "mine", list.keys.fetch(list.index)
-      assert_match(/Reakcje.*Serce.*\d\d:\d\d\z/, list.options.first)
+      assert_match(/Reakcje.*Serce.*\d\d:\d\d\z/, list.options.fetch(list.index))
       form.cancel_button.press
     end]
     View.new(@host).dispatch(@hub.notification_target(reaction.options[:action]))

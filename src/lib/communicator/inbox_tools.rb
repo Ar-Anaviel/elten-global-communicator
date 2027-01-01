@@ -133,7 +133,7 @@ module Communicator
         Language.text("In the inbox and the widget, press Enter or Right Arrow to open the selected conversation."),
         Communicator.hide_chat_help,
         Language.text("In the inbox and widget, %{modifier}+N starts a new conversation, %{modifier}+F searches conversations, %{modifier}+Shift+F filters conversations and %{modifier}+W marks the selected conversation as read.") % keys,
-        Language.text("%{modifier}+Shift+W marks conversations in the inbox as read after confirmation. In a conversation, %{modifier}+U moves to the first unread message loaded and %{modifier}+Shift+R immediately starts recording a voice message. To select an existing file, use the “Voice message” button.") % keys,
+        Language.text("%{modifier}+Shift+W marks conversations in the inbox as read after confirmation. In a conversation, %{modifier}+W marks messages up to and including the selected message as read. %{modifier}+U moves to the first unread message loaded and %{modifier}+Shift+R immediately starts recording a voice message. To select an existing file, use the “Voice message” button.") % keys,
         Language.text("In the inbox and widget, %{modifier}+O opens the reply field. In the message list, it replies to the selected message.") % keys,
         Communicator.message_list_tip,
         Language.text("With a direct WhatsApp connection, searches and filters cover the entire local conversation history. In other modules, they cover the messages already loaded."),

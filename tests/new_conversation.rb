@@ -689,9 +689,23 @@ class NewConversationTest < Minitest::Test
     assert_nil @pipe.sent
   end
 
+  def test_whatsapp_international_phone_prefix_is_normalised_before_the_probe
+    connect
+    @dialog.query = "00 1 (202) 555-0100"
+    Form.steps = [proc do |form|
+      assert_includes form.fields.first.header, "+12025550100"
+      form.cancel_button.press
+    end]
+    @dialog.run
+    assert_empty Form.steps
+    probes = @pipe.requests.select { |r| r["op"] == "probe_phone" }
+    assert_equal ["12025550100"], probes.map { |r| r["phone"] }
+    assert_nil @pipe.sent
+  end
+
   def test_bad_number_or_cancel_never_probes_and_esc_does_not_send
     connect
-    [nil, "111", "ABC"].each do |bad|
+    [nil, "111", "ABC", "+0012025550100", "00+12025550100", "00012025550100"].each do |bad|
       @dialog.query = bad
       @dialog.run
     end

@@ -134,7 +134,7 @@ module Communicator
 
     def query_prompt
       return Language.text("%{source}. Search contacts") % { source: source_name } if @account
-      return Language.text("Phone number including country code. Press Enter to check this number on WhatsApp") if phone?
+      return Language.text("Phone number with country code, for example +48 or 0048. Press Enter to check this number on WhatsApp") if phone?
       return Language.text("Messenger. Enter a name to search for a person on Meta. Leave blank to show local contacts") if @network == "messenger"
       Language.text("Search Telegram contacts")
     end
@@ -145,7 +145,7 @@ module Communicator
         @hub.clear_recipients
         query = input_text(query_prompt, text: query, select_all: true, escapable: true, max_length: phone? ? 26 : 120)
         return false unless query && current?
-        if phone? && !query.delete(" ()-").match?(/\A\+?[1-9][0-9]{6,14}\z/)
+        if phone? && !InternationalPhone.valid?(query)
           alert(Language.text("Enter the full phone number including the country code."))
           next
         end

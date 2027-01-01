@@ -23,6 +23,23 @@ module Communicator
     end
   end
 
+  module InternationalPhone
+    def self.digits(value)
+      number = value.to_s.delete(" ()-")
+      number.delete_prefix!("+") || number.delete_prefix!("00")
+      return number if number.match?(/\A[1-9][0-9]{6,14}\z/)
+      Secrets.erase(number)
+      nil
+    end
+
+    def self.valid?(value)
+      number = digits(value)
+      !number.nil?
+    ensure
+      Secrets.erase(number)
+    end
+  end
+
   # Elten API 3.0.5 forwards both the inserted text and the full EditBox
   # contents to NVDA, even with Password set. Keep only a mask in EditBox,
   # including its selection, undo stack, braille payload and speech events.

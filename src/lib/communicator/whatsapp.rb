@@ -116,10 +116,10 @@ module Communicator
     end
 
     def request_code(number, token, profile: nil)
-      phone = number.to_s.delete(" ()-").delete_prefix("+")
-      unless phone.match?(/\A[1-9][0-9]{6,14}\z/)
+      phone = InternationalPhone.digits(number)
+      unless phone
         @log.detail(:auth_validation, :format, network: "whatsapp", auth_field: :phone,
-          auth_issue: phone.empty? ? :empty : :invalid_format, phase: :before)
+          auth_issue: number.to_s.empty? ? :empty : :invalid_format, phase: :before)
         raise Failure.new(:format)
       end
       verify_binary(token)
@@ -368,8 +368,8 @@ module Communicator
     end
 
     def search_contacts(query, token)
-      number = query.delete(" ()-").delete_prefix("+")
-      raise Failure.new(:format) unless number.match?(/\A[1-9][0-9]{6,14}\z/)
+      number = InternationalPhone.digits(query)
+      raise Failure.new(:format) unless number
       result = @pipe.call({ "op" => "probe_phone", "phone" => number }, token, timeout: 15)
       id = result["recipient"]
       unless id.is_a?(String) && id.match?(/\A[0-9a-f]{64}\z/) && result["phone"] == number

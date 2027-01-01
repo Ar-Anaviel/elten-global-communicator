@@ -321,21 +321,63 @@ class NavigationTest < Minitest::Test
     settings.run
   end
 
-  def test_message_order_defaults_to_oldest_first_and_only_confirmed_changes_persist
-    assert_equal false, @hub.newest_first?
-    change_message_order(1, 0)
-    assert_equal true, @hub.newest_first?
+  def test_message_order_defaults_to_newest_first_and_only_confirmed_changes_persist
+    assert @hub.newest_first?
+    change_message_order(0, 1)
+    refute @hub.newest_first?
     @hub.configure([], false, false, show_changes: false)
     restart_app
-    assert_equal true, @hub.newest_first?
-    change_message_order(0, 1, cancel: true)
+    refute @hub.newest_first?
+    change_message_order(1, 0, cancel: true)
+    refute @hub.newest_first?
+    refute @host.state.fetch("newest_first")
+    change_message_order(1, 0)
+    restart_app
     assert @hub.newest_first?
     assert @host.state.fetch("newest_first")
-    change_message_order(0, 1)
-    refute @host.state.fetch("newest_first")
-    @host.state["newest_first"] = "true"
+    @host.state["newest_first"] = "false"
     restart_app
-    assert_equal false, @hub.newest_first?
+    assert @hub.newest_first?
+  end
+
+  def test_default_order_keeps_navigation_on_the_right_message
+    check_thread_order(%w[latest middle oldest])
+  end
+
+  def test_oldest_first_keeps_navigation_on_the_right_message
+    change_message_order(0, 1)
+    restart_app
+    check_thread_order(%w[oldest middle latest])
+  end
+
+  def check_thread_order(expected)
+    Communicator::FixtureClient.connect(@hub)
+    NETWORKS.each_key do |network|
+      chat = @hub.inbox.visible.find { |item| item.account.network == network }
+      first = @hub.history(chat).items.first
+      messages = %w[oldest middle latest].map.with_index do |id, index|
+        first.with(id: id, text: id, time: first.time + index, unread: index.positive?)
+      end
+      @hub.thread_source(chat.key).define_singleton_method(:history) { |*| Page.new(messages, nil) }
+      screen = ThreadActionsTest::Screen.new(@hub, @view, chat)
+      Form.steps = [proc do |form|
+        list = form.fields.first
+        assert_equal expected, list.keys, network
+        assert_equal "latest", list.keys.fetch(list.index), network
+        expected.each_with_index do |id, index|
+          list.index = index
+          list.trigger(:move)
+          assert_equal id, screen.send(:selected_message).id, network
+        end
+        list.options_menu.shortcuts.fetch("u").call
+        assert_equal "middle", list.keys.fetch(list.index), network
+        list.options_menu.choose(/^Przejdź do najnowszej/)
+        assert_equal "latest", list.keys.fetch(list.index), network
+        form.cancel_button.press
+      end]
+      screen.run
+      assert_empty Form.steps
+    end
   end
 
   def test_general_settings_disable_automatic_history_but_keep_the_menu

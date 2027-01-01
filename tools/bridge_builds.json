@@ -1,6 +1,6 @@
 {
   "bin/windows-x64/egc-whatsapp.exe": {
-    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "sources": "2eaa84d6555398d1f943888f0ea32635c27ca65efa6a749d9649c76a802a21bb",
     "toolchain": "go1.27.5",
     "os": "windows",
     "arch": "amd64",
@@ -16,7 +16,7 @@
       "-tags",
       "egk_voice"
     ],
-    "sha256": "d606901068aa44163626976f30843e2eb9908c387bc241e1a15323650f5f0cbf"
+    "sha256": "5135f2881b3af85a28a99dae47594cac7d4fb910821c8a075dcb044db60aea15"
   },
   "bin/windows-x64/egc-messenger.exe": {
     "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
@@ -49,7 +49,7 @@
     "sha256": "7e1643e8564c6a192fed90d9542cc49ff30186865b51f6ae720c823d866105b0"
   },
   "bin/osx-arm64/egc-whatsapp": {
-    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "sources": "2eaa84d6555398d1f943888f0ea32635c27ca65efa6a749d9649c76a802a21bb",
     "toolchain": "go1.27.5",
     "os": "darwin",
     "arch": "arm64",
@@ -65,7 +65,7 @@
       "-tags",
       "egk_voice"
     ],
-    "sha256": "b081133809faca0524ffc49427d8c08ce2c0f035abf05a29e7bf02e540712643"
+    "sha256": "2249ec445a0819a8120a0f85d536188fd727cf8967e3092ac0e7014be408a8fa"
   },
   "bin/osx-arm64/egc-messenger": {
     "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
@@ -98,7 +98,7 @@
     "sha256": "19c468fb854e065a28d6e270116bfb8d46756b8162e9be7f96ca5de7330f8a84"
   },
   "bin/windows-arm64/egc-whatsapp.exe": {
-    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "sources": "2eaa84d6555398d1f943888f0ea32635c27ca65efa6a749d9649c76a802a21bb",
     "toolchain": "go1.27.5",
     "os": "windows",
     "arch": "arm64",
@@ -114,7 +114,7 @@
       "-tags",
       "egk_voice"
     ],
-    "sha256": "f706bd2dffa9b782419eb4e5b9bf4b4fdfb3e2ea19ad2af87ad944a73e8460c6"
+    "sha256": "37592ad6c44cfea5dc0640205f4d4b70774e5cc386f25a6544eef6ddb945117e"
   },
   "bin/windows-arm64/egc-messenger.exe": {
     "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
@@ -147,7 +147,7 @@
     "sha256": "3019a7cfc9fa11a58845232d6fe5b0ba56f85895534cc6ce566d60747dea1599"
   },
   "bin/linux-x64/egc-whatsapp": {
-    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "sources": "2eaa84d6555398d1f943888f0ea32635c27ca65efa6a749d9649c76a802a21bb",
     "toolchain": "go1.27.5",
     "os": "linux",
     "arch": "amd64",
@@ -163,7 +163,7 @@
       "-tags",
       "egk_voice"
     ],
-    "sha256": "83f6f4878fa7f5564da9b6763503bbbb547d95701eb4ea5b4fc25d1523aab43a"
+    "sha256": "83995946607a9294da03bf05467d0b70ce4035aafbbd76ae00d64f3d7eb6c5be"
   },
   "bin/linux-x64/egc-messenger": {
     "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",
@@ -196,7 +196,7 @@
     "sha256": "e2d764c13ac7a01a7afbd110f56486e20a5afa422a6ed87f0f2bccad57bd19fd"
   },
   "bin/linux-arm64/egc-whatsapp": {
-    "sources": "30a89f53692a1ca13bbb934da4420d8e3286058ece71d580de348c3bc7f19ee0",
+    "sources": "2eaa84d6555398d1f943888f0ea32635c27ca65efa6a749d9649c76a802a21bb",
     "toolchain": "go1.27.5",
     "os": "linux",
     "arch": "arm64",
@@ -212,7 +212,7 @@
       "-tags",
       "egk_voice"
     ],
-    "sha256": "6667d0a16816c8617fcee22df11909941ee43af7947f47213f2fac9adc643b14"
+    "sha256": "4363e4bf851f9c5df423546f788079624678346c7633c4a6610497cf7a1c2d40"
   },
   "bin/linux-arm64/egc-messenger": {
     "sources": "220f0ba3bee040ff87091c18d00549895e6e4bcfff81472fec9cac725b5d783b",

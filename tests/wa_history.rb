@@ -27,7 +27,7 @@ class WhatsAppHistoryTest < Minitest::Test
     Session.token = "sample"
     @host = Host.new
     @hub = @host.hub = Hub.new(@host)
-    @hub.configure(["whatsapp"], false, true)
+    @hub.configure(["whatsapp"], false, true, newest_first: false)
     @pipe = Pipe.new
     @pipe.unread = 0
     @pipe.preview = nil
@@ -174,6 +174,31 @@ class WhatsAppHistoryTest < Minitest::Test
       assert_equal (1..96).map { |n| "id#{n}" }.reverse, list.keys
       assert_equal "Szkic", editor.text
       assert_empty requests
+    end
+  end
+
+  %i[newest oldest].each do |order|
+    define_method("test_earlier_messages_menu_preserves_message_or_follows_older_row_#{order}_first") do
+      @hub.configure(["whatsapp"], false, true, newest_first: order == :newest)
+      local_history
+      open_thread do |form, list, editor|
+        editor.set_text("Szkic")
+        list.index = list.keys.index("id75")
+        list.trigger(:move)
+        list.options_menu.choose(/^Wczytaj wcześniejsze/)
+        assert_equal "id75", list.keys.fetch(list.index)
+        list.index = list.keys.index(:older)
+        list.trigger(:move)
+        list.options_menu.choose(/^Wczytaj wcześniejsze/)
+        refute_includes list.keys, :older
+        assert_equal "id16", list.keys.fetch(list.index)
+        list.trigger(:select)
+        refute_same list, form.fields.first
+        assert_includes form.fields.first.text, "Treść 16"
+        form.cancel_button.press
+        assert_equal "Szkic", editor.text
+        assert_empty requests
+      end
     end
   end
 

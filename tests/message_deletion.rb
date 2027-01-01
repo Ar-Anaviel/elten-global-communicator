@@ -113,7 +113,7 @@ class MessageDeletionTest < Minitest::Test
     @host = Host.new
     @hub = @host.hub = Hub.new(@host)
     @view = View.new(@host)
-    @hub.configure(["whatsapp"], false, true)
+    @hub.configure(["whatsapp"], false, true, newest_first: false)
     @pipe = Pipe.new
     @pipe.unread = 0
     @pipe.messages = 3.times.map do |i|

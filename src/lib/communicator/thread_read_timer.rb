@@ -132,7 +132,7 @@ module Communicator
         trace_read_timer(@watched, @read_block ? :selection_changed : :gap, :resumed, tick: tick, read_event: :timer)
         @read_block = nil
       end
-      if tick - @watched.since > READ_DELAY
+      if tick - @watched.since > READ_DELAY && valid?
         @hub.diagnostics.with_context(@watched.context) { read_selected(message) }
       end
       @last_read_check = tick

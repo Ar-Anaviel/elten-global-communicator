@@ -20,6 +20,8 @@ EGK follows Elten's language and falls back to English. To choose English or Pol
 
 ## Connect an account
 
+When pairing WhatsApp, starting a WhatsApp conversation or signing in to Telegram, you can enter either + or 00 before the country code.
+
 In **Settings**, choose a service. Press Tab, then Space to enable it. Tab to **Connection method**, choose a method with the arrow keys, then Tab to the connection button. Save any changes when prompted.
 
 - **WhatsApp via whatsmeow.** Choose **Pair WhatsApp using a phone number** and enter your number with the country code. On your phone, open WhatsApp's linked devices, link a device by phone number and enter the code shown in EGK. Back in EGK, choose **Code entered on the phone. Check connection**. You do not need a camera.
@@ -36,10 +38,12 @@ Via Beeper, EGK cannot make or receive calls, record or play voice messages, dow
 
 ## Read and reply
 
-In **Inbox**, select a conversation and press Enter. Selecting a message for a few seconds or opening it with Enter may send a read receipt.
+In **Inbox**, select a conversation and press Enter. EGK shows the newest messages first by default and keeps your saved preference. To change it, choose **Message order in conversations** in General settings.
+
+Keeping a message selected for more than three seconds in the active conversation or opening it with Enter can mark it and earlier messages as read. If you start on the latest message, this can mark the entire conversation as read.
 
 - **Ctrl+N** starts a conversation. **Ctrl+F** searches conversations or the messages already loaded in an open chat. **Ctrl+R** refreshes the list.
-- **Ctrl+W** marks a conversation as read in the inbox. **Ctrl+U** jumps to the first unread message loaded in a chat.
+- **Ctrl+W** in the message list marks messages up to and including the selected message as read. In the inbox or widget, it marks the entire conversation as read. **Ctrl+U** jumps to the first unread message loaded in a chat.
 - **Enter** opens the full text. **Ctrl+O** replies to the selected message. Tab to the message field to type a new message. Enter inserts a line break. **Ctrl+Enter** sends.
 - **Ctrl+H** hides a conversation locally until you restore it. From the inbox context menu, open **Hidden conversations**, choose a conversation and press **Ctrl+H** again. Escape closes the list, even when it is empty.
 

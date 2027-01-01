@@ -71,6 +71,7 @@ type readEvidence struct {
 	unread, replay  bool
 	directionKnown  bool
 	mine            bool
+	exactMarker     bool
 }
 
 func (a *archive) forgetReads(chat types.JID) {
@@ -151,6 +152,7 @@ func (a *archive) markFromDevice(event *events.MarkChatAsRead) {
 			continue
 		}
 		r.directionKnown, r.mine = key.FromMe != nil, key.GetFromMe()
+		r.exactMarker = len(span.GetMessages()) == 1 && end > 0 && end == r.messageTime && r.directionKnown
 		a.observeRead(r)
 	}
 }
@@ -177,7 +179,15 @@ func (thread *conversation) applyRead(r readEvidence) bool {
 		return true
 	}
 	if !r.unread && entry.localReadMS != 0 && entry.localReadMS == r.actionMS {
-		// Our own echoed mutation was applied to the pre-request snapshot.
+		if p := thread.pendingMarker(); !r.replay && r.exactMarker && p != nil &&
+			p.id == entry.ID && p.sentMS == r.actionMS && p.sentMS > thread.readMarkMS {
+			thread.pendingRead = nil
+			thread.readMarkMS = p.sentMS
+			thread.confirmRead(p.missing)
+			if p.missing == 0 {
+				thread.Revision++
+			}
+		}
 		return true
 	}
 	if r.actionMS > 0 && r.actionMS < thread.readMarkMS {

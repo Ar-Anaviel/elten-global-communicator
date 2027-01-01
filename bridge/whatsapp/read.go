@@ -147,8 +147,12 @@ func (s *session) changeRead(ctx context.Context, thread *conversation, req requ
 	reply := func() response { return response{"ok": true, "unread": thread.unreadCount()} }
 	pending := thread.pendingMarker()
 	retry := automatic && pending != nil && pending.id == target.ID
+	atEnd := end == len(thread.messages) && target.Time >= thread.syncedAt
 	if automatic && req.Value != nil && *req.Value && !retry {
 		// A marker-only retry must never become a fresh read of a changed range.
+		if atEnd && target.localReadMS != 0 && target.localReadMS == thread.readMarkMS && thread.unreadCount() == 0 {
+			return reply()
+		}
 		result := reply()
 		result["sync_failed"], result["changed"] = true, true
 		return result
@@ -163,7 +167,6 @@ func (s *session) changeRead(ctx context.Context, thread *conversation, req requ
 
 	// A partial sync may include only the tail of the unread messages. Clear
 	// the unseen count only on a confirmed marker for the actual last row.
-	atEnd := end == len(thread.messages) && target.Time >= thread.syncedAt
 	missing := 0
 	if retry {
 		missing = pending.missing
@@ -243,6 +246,9 @@ func (s *session) changeRead(ctx context.Context, thread *conversation, req requ
 	s.mu.Lock()
 	if !current() {
 		return fail("unavailable")
+	}
+	if retry && thread.pendingRead == nil && thread.readMarkMS == pending.sentMS {
+		return reply()
 	}
 	if err != nil {
 		if !automatic {

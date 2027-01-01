@@ -52,7 +52,7 @@ class PlaybackTest < Minitest::Test
     Session.token = "sim"
     host = Host.new
     @hub = host.hub = Hub.new(host)
-    @hub.configure(["whatsapp"], false, false)
+    @hub.configure(["whatsapp"], false, false, newest_first: false)
     @pipe = ThreadExtrasTest::VoicePipe.new
     @pipe.messages = [{ "time" => 1720000000, "mine" => false, "id" => "m1", "sender" => "Jan",
       "voice" => true, "duration" => 15, "attachment" => true, "unread" => true }]

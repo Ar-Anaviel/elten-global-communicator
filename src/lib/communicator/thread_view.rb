@@ -188,7 +188,7 @@ module Communicator
       @reading = {}
       update_unread_states
       @list.add_tip(Communicator.message_list_tip)
-      @list.add_tip(Language.text("%{modifier}+U moves to the first unread message. %{modifier}+R refreshes the list.") % Communicator.shortcut_keys)
+      @list.add_tip(Language.text("%{modifier}+U moves to the first unread message. %{modifier}+W marks messages up to and including the selected message as read. %{modifier}+R refreshes the list.") % Communicator.shortcut_keys)
       bind_voice
       @list.add_tip(Communicator.hide_chat_tip)
       bind_transcription if @hub.direct_network(@chat)
@@ -277,8 +277,8 @@ module Communicator
         announce_update(reaction, @hub.reaction_kind(@chat)) if reaction
         check_voice
         check_typing if @view.telegram?(@chat) || @view.whatsapp?(@chat)
-        check_read_time
       end
+      @bindings.timer(@form, 0, repeat: true) { check_read_time unless @closed }
       @form
     end
 
@@ -298,8 +298,11 @@ module Communicator
 
     def show_older
       operate do
+        next unless @cursor
+        follow_older_row = older_selected?
         previous = @by_id
         load_page(@cursor)
+        next unless follow_older_row
         # Land on the nearest unseen message in either display order.
         added = @messages.reverse_each.find { |item| !previous.key?(item.id) }
         if added
@@ -335,6 +338,15 @@ module Communicator
             end
           end
         end
+        if @form.fields[@form.index].equal?(@list) && chat.unread.positive? && read_range(message).first
+          menu.option(Language.text("Mark messages up to and including this one as read"), nil, "w") do
+            operate do
+              next unless !@closed && @hub.active == @key && @form.fields[@form.index].equal?(@list)
+              next unless same_content?(message, selected_message)
+              read_selected(message, trigger: :menu_or_shortcut)
+            end
+          end
+        end
         selection_menu(menu, message)
         menu.option(Language.text("Message information"), nil, "i") { operate(:message_info, trigger: :menu_or_shortcut) { show_info(message) } } unless message.deleted
         media_menu(menu, message)
@@ -367,7 +379,7 @@ module Communicator
         menu.option(Language.text("Retrieve the unread message from the phone")) { operate(:recover_unread) { |step| recover_unread(step) } }
       end
       if @cursor
-        menu.option(Language.text("Load earlier messages")) { operate { load_page(@cursor) } }
+        menu.option(Language.text("Load earlier messages")) { show_older }
       elsif @view.whatsapp?(chat) && empty_history&.can_request != false
         menu.option(Language.text("Retrieve earlier messages from the phone")) { operate(:older) { |step| request_older(step) } }
       end
@@ -677,10 +689,7 @@ module Communicator
       unless index && same_content?(message, @messages[index])
         return @hub.diagnostics.detail(:read_check, :message_changed, network: @chat.account.network, trigger: trigger)
       end
-      # Use the service's chronological order, including ties. Never substitute
-      # the current end of the chat for the point the user actually reached.
-      prefix = @messages.take(index + 1).select { |entry| !entry.mine && entry.unread }
-      target = read_target(message, prefix, index)
+      target, prefix = read_range(message, index)
       result, reason = if target
         @reading[target.id] ? [:already_pending, :read_pending] : [:ready, nil]
       elsif @chat.reminder
@@ -717,6 +726,12 @@ module Communicator
       @reading.delete(target.id) if target
       @hub.diagnostics.detail(:read_display, e.reason, network: @chat.account.network, error: e)
       alert(@view.error_text(e.reason)) if Communicator.foreground?
+    end
+
+    def read_range(message, index = @messages.index { |entry| entry.id == message.id })
+      return [nil, []] unless index
+      prefix = @messages.take(index + 1).select { |entry| !entry.mine && entry.unread }
+      [read_target(message, prefix, index), prefix]
     end
 
     def read_target(message, prefix, index)
@@ -814,7 +829,7 @@ module Communicator
       end
       @requested_before = nil
       @messages = if cursor
-        page.without_removed(Page.merge_rows(page.items, @messages)).sort_by(&:time)
+        Communicator.chronological(page.without_removed(Page.merge_rows(page.items, @messages)))
       else
         Page.retain_deletions(page.items, @by_id)
       end

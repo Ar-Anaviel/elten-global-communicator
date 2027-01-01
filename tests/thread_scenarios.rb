@@ -3,7 +3,7 @@ class ThreadScenarioTest < Minitest::Test
 
   def setup
     Session.token = "sample"
-    host = Host.new
+    host = Host.new(newest_first: false)
     @hub = host.hub = Hub.new(host)
     Communicator::FixtureClient.connect(@hub)
     @chat = @hub.inbox.visible.find { |chat| chat.account.network == "whatsapp" }

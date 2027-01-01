@@ -68,12 +68,12 @@ class ConversationCommandsTest < Minitest::Test
     Form.steps = [proc do |form|
       list, editor = form.fields
       assert list.options_menu.shortcuts.key?("f")
-      list.index = 0
+      list.index = 2
       refute_includes list.options_menu.options.keys, "Edytuj wiadomość"
       refute list.options_menu.shortcuts.key?("e")
       list.options_menu.choose(/^Odpowiedz$/)
       editor.set_text("Niewysłana")
-      list.index = 2
+      list.index = 0
       Form.steps << proc do |modal|
         field = modal.fields.first
         assert_equal "Moja wiadomość", field.text
@@ -85,7 +85,7 @@ class ConversationCommandsTest < Minitest::Test
         modal.cancel_button.press
       end
       list.options_menu.shortcuts.fetch("e").call
-      assert_match(/Moja wiadomość/, list.options.last)
+      assert_match(/Moja wiadomość/, list.options.first)
       assert_equal "Moja wiadomość", @hub.history(@chat).items.last.text
       Form.steps << proc do |modal|
         field = modal.fields.first
@@ -96,18 +96,18 @@ class ConversationCommandsTest < Minitest::Test
         field.enter(0x11)
       end
       list.options_menu.choose(/^Edytuj/)
-      assert_match(/Po poprawce\r\n\r\nEdytowano.*\d\d:\d\d\z/, list.options.last)
+      assert_match(/Po poprawce\r\n\r\nEdytowano.*\d\d:\d\d\z/, list.options.first)
       screen.choice = 0
       list.options_menu.choose(/^Dodaj reakcję/)
-      assert_includes list.options.last, "Kciuk w górę"
+      assert_includes list.options.first, "Kciuk w górę"
       screen.choice = 1
       list.options_menu.choose(/^Zmień reakcję/)
-      assert_includes list.options.last, "Serce"
+      assert_includes list.options.first, "Serce"
       list.options_menu.choose(/^Usuń moją reakcję/)
-      refute_includes list.options.last, "Twoja reakcja"
-      assert_includes list.options.first, "Odpowiadasz"
+      refute_includes list.options.first, "Twoja reakcja"
+      assert_includes list.options.last, "Odpowiadasz"
       assert_equal "Niewysłana", editor.text
-      assert_equal 2, list.index
+      assert_equal 0, list.index
       form.cancel_button.press
     end]
     screen.run

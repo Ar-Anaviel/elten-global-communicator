@@ -186,12 +186,12 @@ module Communicator
         { "api_id" => id.to_i, "api_hash" => hash }
       when :td_phone
         number = auth_input("telegram", :phone, version) do
-          input_text(Language.text("Telegram phone number including country code"), escapable: true, max_length: 26)
+          input_text(Language.text("Telegram phone number with country code, for example +48 or 0048 followed by nine digits"), escapable: true, max_length: 26)
         end
         return unless number
-        phone = number.delete(" ()-").delete_prefix("+")
-        unless phone.match?(/\A[1-9]\d{6,14}\z/)
-          auth_event("telegram", :phone, :auth_validation, :format, issue: phone.empty? ? :empty : :invalid_format)
+        phone = InternationalPhone.digits(number)
+        unless phone
+          auth_event("telegram", :phone, :auth_validation, :format, issue: number.empty? ? :empty : :invalid_format)
           raise Failure.new(:format)
         end
         "+" + phone

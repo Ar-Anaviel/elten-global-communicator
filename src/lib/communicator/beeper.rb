@@ -225,7 +225,8 @@ module Communicator
         end
         message = decode_message(chat, row, details)
         message&.mine ? message.with(status: delivery_state(message, row, details)) : message
-      end.uniq(&:id).sort_by(&:time)
+      end.uniq(&:id)
+      messages = Communicator.chronological(messages)
       pending = local_ids(current, details, messages: cursor ? nil : messages)
       through = remote_read_boundary(current, details, messages)
       if !cursor && pending.empty? && (prefix = outgoing_prefix(current, details, rows, messages))

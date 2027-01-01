@@ -178,6 +178,154 @@ func TestReadThroughOwnMessageAcrossPages(t *testing.T) {
 	}
 }
 
+func TestHistoryReadTiedGroupMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		first, next *uint64
+		want        [2]string
+	}{
+		{"reversed", new(uint64(42)), new(uint64(41)), [2]string{"a", "b"}},
+		{"missing", nil, nil, [2]string{"b", "a"}},
+		{"incomplete", new(uint64(42)), nil, [2]string{"b", "a"}},
+		{"equal", new(uint64(42)), new(uint64(42)), [2]string{"b", "a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := offline(t)
+			s.phase = "ready"
+			group := types.NewJID("900", types.GroupServer)
+			senders := map[string]string{"a": "111@s.whatsapp.net", "b": "222@s.whatsapp.net"}
+			chat := &waHistorySync.Conversation{ID: new(group.String()), LastMsgTimestamp: new(uint64(123)), UnreadCount: new(uint32(1))}
+			add := func(id, sender string, stamp uint64, order *uint64) {
+				chat.Messages = append(chat.Messages, &waHistorySync.HistorySyncMsg{MsgOrderID: order, Message: &waWeb.WebMessageInfo{
+					Key:              &waCommon.MessageKey{ID: new(id), Participant: new(sender)},
+					MessageTimestamp: new(stamp), Message: &waE2E.Message{Conversation: new("body")},
+				}})
+			}
+			add("b", senders["b"], 123, tc.first)
+			add("a", senders["a"], 123, tc.next)
+			for i := 1; i < pageSize; i++ {
+				add(fmt.Sprint(i), senders["a"], uint64(i), nil)
+			}
+			history := &waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{chat}}
+			s.syncHistory(history)
+			thread := s.book.lookup(group)
+			if thread.Unread != 1 || thread.byID[tc.want[0]].Unread || !thread.byID[tc.want[1]].Unread {
+				t.Fatal("one unread message must be the last incoming row")
+			}
+			chat.UnreadCount = new(uint32(2))
+			s.syncHistory(history)
+			page := thread.history(nil)
+			rows := page["items"].([]message)
+			if len(rows) != pageSize || page["cursor"].(*string) == nil || rows[pageSize-2].ID != tc.want[0] ||
+				rows[pageSize-1].ID != tc.want[1] || thread.Unread != 2 || *thread.Preview != tc.want[1] {
+				t.Fatal("wrong message order, unread count or preview")
+			}
+			var receipts, markers []string
+			s.markRead = func(_ context.Context, ids []string, _ time.Time, jid, sender types.JID, _ ...types.ReceiptType) error {
+				if len(ids) != 1 || jid != group || sender.String() != senders[ids[0]] {
+					t.Fatalf("unexpected receipt for %v", ids)
+				}
+				receipts = append(receipts, ids[0])
+				return nil
+			}
+			s.sendReadState = func(_ context.Context, patch appstate.PatchInfo) error {
+				action := patch.Mutations[0].Value.GetMarkChatAsReadAction()
+				markers = append(markers, action.GetMessageRange().GetMessages()[0].GetKey().GetID())
+				return nil
+			}
+			for i, id := range tc.want {
+				result := s.execute(t.Context(), request{Op: "read_message", Chat: thread.ID, ID: id})
+				if result["unread"] != 1-i || !slices.Equal(receipts, tc.want[:i+1]) || len(markers) != i ||
+					thread.byID[id].Unread || thread.byID[tc.want[1]].Unread != (i == 0) {
+					t.Fatalf("read %q: result %v, receipts %v, markers %v", id, result, receipts, markers)
+				}
+			}
+			if markers[0] != tc.want[1] {
+				t.Fatal("chat marker missed the final message")
+			}
+		})
+	}
+}
+
+func TestReconcileCachedHistoryOrder(t *testing.T) {
+	for _, mode := range []string{"complete", "unknown", "equal", "duplicate", "omitted", "live", "unrelated-arrival"} {
+		t.Run(mode, func(t *testing.T) {
+			s := offline(t)
+			s.phase = "ready"
+			jid := parseAddress("111@s.whatsapp.net")
+			thread := s.book.ensure(jid, 101)
+			for _, id := range []string{"last", "old"} {
+				thread.insert(&item{message: message{ID: id, Time: 101, Text: id}, author: jid}, true)
+			}
+			if mode == "omitted" {
+				thread.insert(&item{message: message{ID: "omitted", Time: 101, Text: "body"}, author: jid}, true)
+			}
+			s.book, _ = historyCycle(t, &s.book)
+			thread = s.book.lookup(jid)
+			old, last := thread.byID["old"], thread.byID["last"]
+			if thread.messages[0] != last || thread.messages[1] != old {
+				t.Fatal("cache did not preserve the original order")
+			}
+			page := deviceReadPage(jid)
+			chat := page.Conversations[0]
+			a, b := chat.Messages[0], chat.Messages[1]
+			a.Message.MessageTimestamp = new(uint64(101))
+			a.MsgOrderID, b.MsgOrderID = new(uint64(20)), new(uint64(21))
+			switch mode {
+			case "unknown":
+				b.MsgOrderID = nil
+			case "equal":
+				b.MsgOrderID = a.MsgOrderID
+			case "duplicate":
+				b.Message.Key.ID = a.Message.Key.ID
+			case "live":
+				s.event(sampleEvent(jid, "fresh", 101))
+				chat.Messages = append(chat.Messages, &waHistorySync.HistorySyncMsg{MsgOrderID: new(uint64(19)), Message: &waWeb.WebMessageInfo{
+					Key: &waCommon.MessageKey{ID: new("fresh")}, MessageTimestamp: new(uint64(101)),
+					Message: &waE2E.Message{Conversation: new("body")},
+				}})
+			case "unrelated-arrival":
+				s.event(sampleEvent(jid, "fresh", 102))
+			}
+			previous := slices.Clone(thread.messages)
+			revision := thread.Revision
+			s.syncHistory(page)
+			if mode == "complete" || mode == "unrelated-arrival" {
+				previous[0], previous[1] = old, last
+				if thread.Revision == revision {
+					t.Fatal("did not signal the repaired order")
+				}
+			}
+			if !slices.Equal(thread.messages, previous) || thread.Preview == nil || *thread.Preview != previous[len(previous)-1].ID {
+				t.Fatal("wrong cached order or preview after sync")
+			}
+			if mode == "live" || mode == "unrelated-arrival" {
+				if !thread.byID["fresh"].Unread {
+					t.Fatal("consumed live arrival")
+				}
+			}
+			if mode != "complete" {
+				return
+			}
+			revision = thread.Revision
+			s.syncHistory(page)
+			if revision != thread.Revision || !slices.Equal(thread.messages, previous) {
+				t.Fatal("repeat sync changed a corrected order")
+			}
+			s.markRead = func(_ context.Context, ids []string, _ time.Time, _, _ types.JID, _ ...types.ReceiptType) error {
+				if !slices.Equal(ids, []string{"old"}) {
+					t.Fatalf("read crossed the selected row: %v", ids)
+				}
+				return nil
+			}
+			result := s.execute(t.Context(), request{Op: "read_message", Chat: thread.ID, ID: "old"})
+			if result["unread"] != 1 || old.Unread || !last.Unread {
+				t.Fatalf("wrong read boundary after order repair: %v", result)
+			}
+		})
+	}
+}
+
 func TestReadPartialHistoryWaitsForMarker(t *testing.T) {
 	s := offline(t)
 	s.phase = "ready"
@@ -212,6 +360,89 @@ func TestReadPartialHistoryWaitsForMarker(t *testing.T) {
 	}
 	if result := s.execute(t.Context(), req); result["unread"] != 1 || !thread.byID["new"].Unread || receipts != 1 || markers != 2 {
 		t.Fatalf("new arrival lost or receipt repeated: %v", result)
+	}
+}
+
+func TestLateReadMarkerEcho(t *testing.T) {
+	for _, mode := range []string{"confirmed", "partial", "before-retry", "during-retry", "arrival", "reminder", "replay", "wrong-chat", "wrong-range", "no-id"} {
+		t.Run(mode, func(t *testing.T) {
+			s := offline(t)
+			s.phase = "ready"
+			jid := parseAddress("111@s.whatsapp.net")
+			page := deviceReadPage(jid)
+			if mode == "partial" {
+				page.Conversations[0].UnreadCount = new(uint32(4))
+			}
+			s.syncHistory(page)
+			thread := s.book.lookup(jid)
+			var echo *events.MarkChatAsRead
+			receipts, markers := 0, 0
+			s.markRead = func(_ context.Context, ids []string, _ time.Time, _, _ types.JID, _ ...types.ReceiptType) error {
+				receipts++
+				if !slices.Equal(ids, []string{"last", "old"}) {
+					t.Fatal("wrong receipt boundary")
+				}
+				return nil
+			}
+			s.sendReadState = func(_ context.Context, patch appstate.PatchInfo) error {
+				markers++
+				if echo == nil {
+					echo = &events.MarkChatAsRead{JID: jid, Timestamp: patch.Timestamp, Action: patch.Mutations[0].Value.GetMarkChatAsReadAction()}
+				} else if mode == "during-retry" {
+					s.event(echo)
+				}
+				return context.DeadlineExceeded
+			}
+			req := request{Op: "read_message", Chat: thread.ID, ID: "last"}
+			if result := s.execute(t.Context(), req); result["retry_marker"] != true {
+				t.Fatalf("no marker to retry: %v", result)
+			}
+			if mode == "before-retry" {
+				s.event(echo)
+			}
+			req.Value = new(true)
+			result := s.execute(t.Context(), req)
+			snapshot := func() summary { return s.book.snapshot(s.account, 40)["items"].([]summary)[0] }
+			if mode == "before-retry" || mode == "during-retry" {
+				if result["sync_failed"] == true || result["unread"] != 0 || snapshot().Unread != 0 || receipts != 1 ||
+					(mode == "before-retry" && markers != 1) || (mode == "during-retry" && markers != 2) {
+					t.Fatalf("lost confirmation around retry: %v", result)
+				}
+				return
+			}
+			if markers != 2 || result["sync_failed"] != true || snapshot().Unread == 0 {
+				t.Fatalf("unexpected second attempt: %v", result)
+			}
+			switch mode {
+			case "arrival":
+				s.event(sampleEvent(jid, "fresh", 101))
+			case "reminder":
+				thread.setRead(false)
+			case "replay":
+				echo.FromFullSync = true
+			case "wrong-chat":
+				echo.Action.MessageRange.Messages[0].Key.RemoteJID = new("222@s.whatsapp.net")
+			case "wrong-range":
+				echo.Action.MessageRange.LastMessageTimestamp = new(int64(102))
+			case "no-id":
+				echo.Action.MessageRange.Messages = nil
+			}
+			s.event(echo)
+			revision := thread.Revision
+			s.event(echo)
+			if receipts != 1 || markers != 2 || revision != thread.Revision {
+				t.Fatal("duplicate echo triggered another update")
+			}
+			row := snapshot()
+			if mode == "confirmed" || mode == "partial" {
+				if row.Unread != 0 || thread.pendingRead != nil || thread.readMarkMS != echo.Timestamp.UnixMilli() {
+					t.Fatal("late echo did not settle the confirmed read")
+				}
+			} else if row.Unread != 1 || row.MarkedUnread != (mode == "reminder") ||
+				mode == "arrival" && !thread.byID["fresh"].Unread {
+				t.Fatal("late echo crossed a read boundary")
+			}
+		})
 	}
 }
 

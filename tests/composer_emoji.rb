@@ -182,7 +182,7 @@ class ComposerEmojiTest < Minitest::Test
     end]
     ThreadView.new(hub, View.new(host), chat).run
     sent = hub.history(chat).items.last
-    assert_equal "1", sent.reply_to
+    assert_equal "2", sent.reply_to
     assert_equal "Żółć👍\nTak", sent.text
   ensure
     Session.token = old_session

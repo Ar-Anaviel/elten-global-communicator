@@ -796,7 +796,7 @@ class TelegramTest
     @client.define_singleton_method(:configure_audio) { |_preferences| }
     @host = Host.new
     @hub = @host.hub = Hub.new(@host)
-    @hub.configure(["telegram"], false, false, routes: { "telegram" => "direct" })
+    @hub.configure(["telegram"], false, false, newest_first: false, routes: { "telegram" => "direct" })
     @hub.send(:attach, Connections.new(telegram: @client), snapshot, ["telegram"])
     @view = View.new(@host)
     @screen = LiveScreen.new(@view, @hub)

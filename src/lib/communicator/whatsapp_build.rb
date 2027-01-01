@@ -3,11 +3,11 @@ module Communicator
     WHATSMEOW = "64f7de68a738".freeze
     MEOWCALLER = "27a3c6b18657".freeze
     DIGESTS = {
-      "windows-x64" => "d606901068aa44163626976f30843e2eb9908c387bc241e1a15323650f5f0cbf".freeze,
-      "osx-arm64" => "b081133809faca0524ffc49427d8c08ce2c0f035abf05a29e7bf02e540712643".freeze,
-      "windows-arm64" => "f706bd2dffa9b782419eb4e5b9bf4b4fdfb3e2ea19ad2af87ad944a73e8460c6".freeze,
-      "linux-x64" => "83f6f4878fa7f5564da9b6763503bbbb547d95701eb4ea5b4fc25d1523aab43a".freeze,
-      "linux-arm64" => "6667d0a16816c8617fcee22df11909941ee43af7947f47213f2fac9adc643b14".freeze
+      "windows-x64" => "5135f2881b3af85a28a99dae47594cac7d4fb910821c8a075dcb044db60aea15".freeze,
+      "osx-arm64" => "2249ec445a0819a8120a0f85d536188fd727cf8967e3092ac0e7014be408a8fa".freeze,
+      "windows-arm64" => "37592ad6c44cfea5dc0640205f4d4b70774e5cc386f25a6544eef6ddb945117e".freeze,
+      "linux-x64" => "83995946607a9294da03bf05467d0b70ce4035aafbbd76ae00d64f3d7eb6c5be".freeze,
+      "linux-arm64" => "4363e4bf851f9c5df423546f788079624678346c7633c4a6610497cf7a1c2d40".freeze
     }.freeze
   end
 end

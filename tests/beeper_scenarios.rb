@@ -125,6 +125,29 @@ class BeeperScenarioTest < Minitest::Test
     assert_equal 1, snapshot.chats.first.unread
   end
 
+  def test_ctrl_w_on_a_beeper_message_uses_the_selected_message_id
+    previous, Session.token = Session.token, "test-session"
+    @api.data["POST " + PATH + "/read"] = @api.chat.merge("unreadCount" => 0)
+    host = Host.new
+    hub = host.hub = Hub.new(host)
+    hub.configure(["messenger"], false, false, routes: { "messenger" => "beeper" })
+    hub.connect(@client)
+    Form.steps = [proc do |form|
+      list = form.fields.first
+      list.trigger(:focus)
+      list.options_menu.shortcuts.fetch("w").call
+      form.cancel_button.press
+    end]
+    ThreadView.new(hub, View.new(host), hub.inbox.chats.fetch(@chat.key)).run
+    hub.tick
+    assert_equal [[PATH + "/read", { "messageID" => "m1" }]], @api.requests.select(&:last)
+    assert_equal 0, hub.inbox.chats.fetch(@chat.key).unread
+  ensure
+    Form.steps = []
+    hub&.disconnect
+    Session.token = previous
+  end
+
   def test_beeper_tab_finishes_a_started_read_only_on_the_selected_account
     previous, Session.token = Session.token, "test-session"
     @api.data["accounts"] << @api.data["accounts"].first.merge("accountID" => "second")

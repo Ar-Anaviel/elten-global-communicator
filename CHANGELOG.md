@@ -4,6 +4,29 @@ Version 0.6.58 is the first public beta. It includes the changes developed in lo
 
 Keyboard shortcuts use Ctrl on Windows and Linux and Command on macOS where the platform modifier applies.
 
+## 0.6.60
+
+This public beta includes the changes in local build 0.6.59 below.
+
+### Bug fixes
+
+- EGK now recognises a delayed read confirmation from WhatsApp even after both synchronisation attempts. A conversation could previously remain in the unread widget.
+- When WhatsApp supplies the order of messages sent in the same second, EGK now corrects their order in previously saved history as well.
+- Enter now works immediately after you load the last page of earlier messages from the context menu, in either message order.
+
+## 0.6.59 (local build)
+
+### Changes
+
+- You can now enter an international phone number with 00 instead of + when signing in to Telegram, pairing WhatsApp or starting a WhatsApp conversation.
+- Conversations now show the newest messages first by default, as in Elten. EGK keeps your saved message order. You can change it in General settings.
+- In the message list, Ctrl+W marks the selected message and earlier messages as read. In the conversation list and widget, it still marks the entire conversation as read.
+
+### Bug fixes
+
+- EGK now checks the three-second reading time on every form update. Leaving a conversation just after this threshold could previously prevent an automatic read receipt.
+- Messages sent in the same second now retain their order when the history is loaded, so marking an earlier message as read does not include later messages.
+
 ## 0.6.58
 
 ### Changes

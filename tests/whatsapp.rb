@@ -358,7 +358,7 @@ class WhatsAppTest < Minitest::Test
     prompts = []
     dialog.define_singleton_method(:confirm) { |text| prompts << text; true }
     dialog.define_singleton_method(:alert) { |text| prompts << text }
-    number = +"12025550143"
+    number = +"00 1 (202) 555-0143"
     dialog.define_singleton_method(:input_text) { |*, **| number }
     pair = @hub.method(:pair_whatsapp)
     client = @client
@@ -395,6 +395,7 @@ class WhatsAppTest < Minitest::Test
     assert_match(/nie widzi zapisanej sesji/, prompts.last)
     assert_empty field.text
     assert_empty number
+    assert_equal "12025550143", @pipe.pair_number
     assert_equal %w[hello pair status snapshot remember], @pipe.requests.map { |r| r["op"] }
   end
 
@@ -563,11 +564,11 @@ class WhatsAppTest < Minitest::Test
       @pipe.preview = "m2"
       @pipe.summary.merge!("last_mine" => false, "last_sender" => "Marta", "revision" => 2)
       poll.call
-      assert_equal %w[m1 m2], list.keys
+      assert_equal %w[m2 m1], list.keys
       assert_equal "m1", list.keys[list.index]
       assert_equal "Mój szkic", editor.text
       assert_same editor, form.fields[form.index]
-      assert_includes list.options.first, "Odpowiadasz na tę wiadomość"
+      assert_includes list.options.fetch(list.index), "Odpowiadasz na tę wiadomość"
       assert_match(/Ostatnia wiadomość. Marta.*\d\d:\d\d\z/, inbox.entries[chat.key])
       refute_includes inbox.entries[chat.key], "Wyświetlono"
       @pipe.messages.delete_at(0)

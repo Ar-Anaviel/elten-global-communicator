@@ -189,7 +189,7 @@ module Communicator
       init_resumes
       @visible = settings["widget"] == true
       @hide_empty_widget = settings["hide_empty_widget"] == true
-      @newest_first = settings["newest_first"] == true
+      @newest_first = settings["newest_first"] != false
       @thread_updates = NotificationPreferences.thread_updates(settings["thread_updates"])
       @wa_typing = settings["wa_typing"] == true
       @whatsapp_voice_prefetch = settings["whatsapp_voice_prefetch"] == true

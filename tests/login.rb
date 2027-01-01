@@ -356,6 +356,31 @@ class TelegramAuthorizationTest < Minitest::Test
       "authorization_state" => { "@type" => "authorizationState#{state}", "password_hint" => "TESTHINT" } })
   end
 
+  def test_international_phone_prefix_only_affects_the_phone_step
+    login = TelegramLogin.new(Struct.new(:diagnostics, :check_session).new(@log, 1))
+    inputs = []
+    login.define_singleton_method(:input_text) { |*, **| inputs.shift }
+    login.define_singleton_method(:secret_input) { |*, **| inputs.shift }
+    ["001 (202) 555-0100", "+1 202 555 0100", "12025550100"].each do |raw|
+      inputs << raw.dup
+      assert transition("WaitPhoneNumber")
+      result = login.send(:ask, :td_phone, 1)
+      assert_equal "+12025550100", @auth.request(:td_phone, result)["phone_number"]
+      assert transition("WaitCode")
+      inputs << +"001234"
+      assert_equal "001234", @auth.request(:td_code, login.send(:ask, :td_code, 1))["code"]
+    end
+    ["00", "00012025550100", "+0012025550100", "00+12025550100", "012025550100",
+     "00123456", "001234567890123456", "00x12025550100"].each do |raw|
+      number = raw.dup
+      inputs << number
+      assert_equal :format, assert_raises(Failure) { login.send(:ask, :td_phone, 1) }.reason
+      assert_empty number
+    end
+    assert_nil login.send(:ask, :td_phone, 1)
+    refute_match(/12025550100|555-0100|001234/, @log.report)
+  end
+
   def test_authentication_states_and_payloads
     assert transition("WaitTdlibParameters")
     assert_raises(Failure) { @auth.request(:td_parameters, {}) }

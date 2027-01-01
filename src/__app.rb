@@ -2,8 +2,8 @@
 {
   "id": "288980ab-d713-4e39-b8d4-4e912110b145",
   "name": "Elten Global Communicator",
-  "version": "0.6.58",
-  "build_id": 197,
+  "version": "0.6.60",
+  "build_id": 203,
   "EltenAPIVersion": "3.0.5",
   "sources_default_encoding": "UTF-8",
   "author": "Ar-Anaviel",
